@@ -233,3 +233,4 @@ wandb/
 runs/
 # Sekrety
 .env
+lab03/phi-*/
