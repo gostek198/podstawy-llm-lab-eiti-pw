@@ -21,5 +21,14 @@
     "n": 50,
     "trainable_params": 7077888,
     "train_time_s": 947.9067
+  },
+  "prompt tuning": {
+    "valid_json": 1.0,
+    "precision": 0.8267716535433071,
+    "recall": 0.7291666666666666,
+    "f1": 0.7749077490774907,
+    "n": 50,
+    "trainable_params": 182272,
+    "train_time_s": 409.2067
   }
 }
