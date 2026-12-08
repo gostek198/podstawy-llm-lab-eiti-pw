@@ -177,3 +177,71 @@ python -m src.data --overwrite    # TYLKO świadomie: ponowne losowanie podział
 - Przypiąć rewizję modelu w kodzie (jak rewizję zbioru).
 - **Ograniczenie do raportu:** Qwen2.5 mógł widzieć ag_news w pretreningu (kontaminacja).
   Tego nie da się kontrolować, ale wpływ jest jednakowy dla wszystkich porównywanych metod.
+
+  
+---
+
+## Etap 3 – Prompt i format treningowy (08.12.2026)
+
+**Do czego służył:** ustalić, **co dokładnie widzi model** i **na których tokenach liczona jest strata**.
+Ten sam format posłuży do treningu (etap 5) i punktowania etykiet w ewaluacji (etap 4).
+
+### 3.1 Projekt promptu (decyzje)
+- **Własny komunikat systemowy z instrukcją**, w wiadomości użytkownika tylko news. Szablon czatu Qwen
+  zawsze dodaje komunikat systemowy (domyślny „You are Qwen...”), więc zastąpiłem go instrukcją zadania
+  z listą etykiet. Dzięki temu pomiar zero-shot ma sens, a prompt jest identyczny dla wszystkich metod.
+- Prompt po angielsku (dane i etykiety są angielskie).
+- **Strata tylko na etykiecie i `<|im_end|>`**. Prompt ma `labels = -100`. Znak nowej linii, który szablon
+  dokleja po `<|im_end|>`, pomijam: odpowiedź kończy się na `<|im_end|>`, tak jak w ewaluacji.
+- **Przycinanie:** tylko treść newsa, od końca, na poziomie tokenów. Budżet liczony z rezerwą na
+  **najdłuższą** etykietę (4 tokeny), więc **prompt danego newsa nie zależy od etykiety**. To ważne
+  w ewaluacji, gdzie dla jednego wejścia punktuję 4 etykiety.
+- Prompt budowany oficjalnym `apply_chat_template` (format, na którym trenowano Qwen).
+
+Ostateczny format:
+```
+<|im_start|>system
+Classify the news article into exactly one category: World, Sports, Business, Sci/Tech. Answer with the category name only.<|im_end|>
+<|im_start|>user
+{news}<|im_end|>
+<|im_start|>assistant
+{etykieta}<|im_end|>
+```
+
+### 3.2 Implementacja – `src/prompt.py`
+- Stałe: `MODEL_ID`, **`MODEL_REVISION = 7ae557604adf67be50417f59c2c2f167def9a775`** (przypięta),
+  `MAX_SEQ_LEN = 256`, `IGNORE_INDEX = -100`, `SYSTEM_PROMPT` (budowany z `LABEL_NAMES`).
+- `PromptFormatter`: `build_prompt_text` (tekst promptu), `encode_prompt` (tokeny promptu i flaga
+  przycięcia), `encode_train` (`input_ids`, `attention_mask`, `labels`).
+- Zmierzone: **narzut promptu 40 tokenów**, **budżet na news 212**
+  (256 − 40 − 4 = 212).
+
+### 3.3 Testy – `tests/test_prompt.py` (13 testów; razem z etapem 2: 43 / 43)
+- Dokładny tekst promptu, znak po znaku.
+- **Maska straty:** dla każdej z 4 etykiet `-100` na całym prompcie, strata tylko na etykiecie
+  i `<|im_end|>`. Po zdekodowaniu nadzorowanych tokenów wychodzi np. `Sci/Tech<|im_end|>`.
+- Prompt nie zależy od etykiety.
+- Przy przycinaniu komunikat systemowy, koniec szablonu i etykieta zostają nietknięte; długość ≤ 256.
+- Na wszystkich 7 000 prawdziwych przykładach: każda etykieta się mieści.
+- Tokenizacja nieprzyciętych promptów odtwarza tekst bez strat.
+
+### 3.4 Podgląd – `scripts/podglad_promptu.py`
+- Przykładowa sekwencja Sci/Tech: 98 tokenów, z czego **4 ze stratą** (`Sci`, `/T`, `ech`, `<|im_end|>`).
+- **Przycięte newsy: 4 w train** (oryginalnie 227, 243, 251 i 270 tokenów), **0 w val i test**.
+- Obserwacje o danych: po normalizacji widać surowe znaczniki HTML z linkami (`<A HREF=...>`),
+  które wydłużają niektóre newsy. Literówki typu `cant` czy `Systemshas` są w oryginale; nie ruszam ich.
+
+| Pełna sekwencja (tokeny) | średnia | mediana | p95 | max | suma |
+|---|---|---|---|---|---|
+| train | 93,0 | 91 | 120 | 256 | 372 134 |
+| val | 93,3 | 91 | 122 | 189 | 93 281 |
+| test | 93,0 | 91 | 119 | 232 | 185 933 |
+
+**Wniosek dla budżetu GPU:** średnio 93 tokeny zamiast założonych w deklaracji ok. 120 (o ok. 22% mniej),
+czyli ok. 372 tys. tokenów na epokę. Szacunek czasu z deklaracji jest ostrożny. Zweryfikuję go
+w pilotażu (etap 6), uwzględniając padding w batchach.
+
+## Do zapamiętania na kolejne etapy (aktualizacja)
+- **Etap 4:** punktowanie korzysta z `PromptFormatter.encode_prompt` i `label_ids`. Dla jednego newsa jest
+  jeden prompt i 4 kontynuacje. `Sci/Tech` ma 4 składniki sumy, pozostałe etykiety po 2.
+- **Etap 5:** batche z dynamicznym paddingiem (`pad_token = <|endoftext|>`, `labels = -100` na paddingu).
