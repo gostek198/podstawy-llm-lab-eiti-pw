@@ -1,0 +1,16 @@
+# Zależności projektu (Temat 4: LoRA / QLoRA).
+# torch NIE jest tu wymieniony celowo: Colab ma go preinstalowanego z właściwą wersją CUDA,
+# a reinstalacja przez pip może ją zepsuć. Lokalnie instaluj torch osobno (pytorch.org).
+#
+# Wersje zostaną przypięte (==) po pierwszym uruchomieniu w Colab, na podstawie
+# faktycznie działającego środowiska (pip freeze), i zapisane w raporcie.
+transformers
+peft
+bitsandbytes
+accelerate
+datasets
+scikit-learn
+pandas
+matplotlib
+pyyaml
+pytest
