@@ -325,3 +325,98 @@ Business 0,59, Sci/Tech 0,12.
   jak pełne dostrajanie (porównać F1 per klasa i macierze pomyłek).
 - **Etap 5:** po treningu ewaluacja przez `run_evaluation`, z zapisem wyników per przykład.
   Sprawdzić wersję torch w Colab i wpisać wersje do `requirements.txt`.
+
+  ## Etap 5 – Trening: pełne FT / LoRA / QLoRA (10.12.2026)
+
+Cel: jeden kod treningu dla trzech metod, z pomiarem kosztów, checkpointami i wznawianiem,
+konfiguracje eksperymentów B1–B3 w jednym pliku oraz testy.
+
+### 5.1 Decyzje projektowe
+- **Własna pętla treningowa** zamiast HF Trainer: pełna kontrola nad pomiarami (czas kroku, VRAM)
+  i identyczny przebieg dla trzech metod.
+- **full:** wagi fp32 + autocast fp16, **AdamW 8-bit** (bitsandbytes), **gradient checkpointing**.
+- **lora:** model bazowy fp16 (zamrożony), adaptery fp32, autocast fp16, AdamW, bez checkpointingu.
+- **qlora:** jak lora, ale warstwy liniowe modelu bazowego w **NF4** (double quantization,
+  obliczenia fp16). **Bez** `prepare_model_for_kbit_training` (rzutowałoby osadzenia na fp32
+  i włączało checkpointing) → LoRA i QLoRA różnią się **wyłącznie** kwantyzacją.
+- LoRA: dropout 0,05, bias none, **alfa = 2r** (stała skala alfa/r = 2 w ablacji rangi).
+  Warstwy: `all_linear` = q, k, v, o, gate, up, down; `attention` = q, k, v, o.
+- `use_kernels=False` wszędzie: transformers 5.x przy wczytywaniu z `device_map` (u nas tylko QLoRA)
+  podmienia warstwy na „hub kernels” (Liger, wymagają triton) → metody liczyłyby różnymi implementacjami.
+- Harmonogram LR: liniowa rozgrzewka (5% kroków), potem liniowy spadek do 0. Przycinanie gradientów 1,0.
+- Tasowanie zależne tylko od (ziarno, epoka), dynamiczny padding z prawej.
+
+### 5.2 Środowisko
+peft 0.22.0, bitsandbytes 0.50.2, accelerate 1.16.0, psutil 7.2.2. Ostrzeżenia „triton not found”
+i „HF_TOKEN” są niegroźne.
+
+### 5.3 Budowa modelu – `scripts/sprawdz_modele.py`
+| | trenowane parametry | dtype trenowanych / zamrożonych | warstwy 4-bit | checkpointing | wagi na GPU |
+|---|---|---|---|---|---|
+| full | 494 032 768 (100%) | fp32 | 0 | tak | 1,98 GB |
+| lora | 8 798 208 (1,750%) | fp32 / fp16 | 0 | nie | 1,03 GB |
+| qlora | 8 798 208 (1,750%) | fp32 / fp16 + uint8 | 168 | nie | 0,49 GB |
+
+- 168 modułów LoRA = 24 warstwy × 7 macierzy. Parametry 4-bit liczone wg prawdziwego kształtu
+  (`quant_state.shape`), bo spakowany tensor zaniża liczbę o połowę.
+- Pułapka: klasa opakowania LoRA w peft też nazywa się `Linear4bit` → liczyć przez `isinstance` z bitsandbytes.
+
+### 5.4 Pętla treningowa – `src/train.py`
+- `train_one_epoch`: autocast fp16 + `GradScaler`, przycinanie gradientów, pomiar czasu kroku
+  z `torch.cuda.synchronize()`, licznik pominiętych kroków (inf/nan w gradientach).
+- **Poprawka:** harmonogram przesuwa LR tylko przy **wykonanych** krokach. Przy pominiętych
+  (kalibracja skali GradScaler na starcie, zwykle 3–6 kroków) LR stoi.
+- **Test dymny** (`scripts/dymny_krok.py`: 16 przykładów × 5 rund): strata spada we wszystkich metodach
+  (LoRA 0,75 → 0,05; QLoRA 0,79 → 0,01; full 0,74 → 0,14). Lokalnie: QLoRA ok. 3,6× wolniejsza od LoRA
+  (rozpakowywanie wag 4-bit w każdym przejściu).
+- **Cały przebieg `run_training`:** epoki → ewaluacja walidacji po każdej → checkpoint;
+  na końcu ewaluacja (opcjonalnie test), zapis artefaktu i `result.json` + `predictions_<split>.json`.
+- **Checkpoint** (`checkpoint.pt`): tylko parametry trenowane, optymalizator, harmonogram, scaler,
+  stany generatorów losowych, historia i konfiguracja. Zapis atomowy (`.tmp` → `os.replace`).
+  Wznowienie odmawia, gdy konfiguracja się różni.
+- **Artefakt:** lora/qlora: sam adapter (35,2 MB); full: cały model fp16 (988 MB).
+- **Pomiary:** szczytowe VRAM samego treningu (reset przed epoką, odczyt przed ewaluacją), czas kroku
+  (bez 5 pierwszych kroków epoki 0), czas epoki, łączny czas, pominięte kroki, rozmiar artefaktu.
+- **Test przerwania i wznowienia** (`scripts/dymny_przebieg.py`): przerwany po epoce 0 i wznowiony
+  vs bez przerwy → identyczne predykcje dla wszystkich trzech metod. Drobne różnice wyników
+  (`score_sum` do 0,05–0,10) występują już w epoce 0, czyli przed wznowieniem: to niedeterminizm GPU, nie błąd.
+
+### 5.4c Poprawka: strata tylko na pozycjach etykiet – `label_loss`
+- Problem: `model(**batch).loss` liczy logity (słownik 152 tys.) dla **każdej** pozycji, choć strata
+  bierze tylko 2–4 pozycje etykiety na przykład. Logity zajmowały większość pamięci i zagłuszałyby
+  różnicę LoRA vs QLoRA w pomiarze VRAM.
+- Rozwiązanie (ten sam trik co w ewaluacji): dekoder → stany ukryte tylko na pozycjach przewidujących
+  etykietę → `lm_head` → entropia krzyżowa w fp32. Jednakowe dla wszystkich metod.
+- Wynik (`scripts/sprawdz_strate.py`): strata identyczna (różnica ≤ 1,2·10⁻⁷), gradienty identyczne
+  (test). Pamięć jednego kroku LoRA (batch 16): **12,17 → 6,76 GB**. Test przerwania (batch 8):
+  6,7 → 4,0 GB, krok ok. 2× szybszy.
+- Zostające ok. 5,7 GB (LoRA, batch 16) to aktywacje 24 warstw potrzebne do liczenia gradientów,
+  czyli prawdziwy koszt metody.
+
+### 5.5 Konfiguracje – `configs/experiments.yaml`, `scripts/train.py`
+- Jeden plik: `defaults` + 8 wpisów (`full`, `lora_r16_all`, `qlora_r16_all` i ablacja
+  `lora_r{4,16,64}_{all,attn}`). Ziarno podawane w komendzie.
+- Wartości domyślne: 3 epoki, batch 16, rozgrzewka 5%, LR **wstępne** (LoRA/QLoRA 2·10⁻⁴, full 2·10⁻⁵),
+  ostateczne do ustalenia na walidacji w etapie 7.
+- Pułapka PyYAML: `2e-4` to tekst, liczba to `2.0e-4` → skrypt sprawdza typ LR.
+- `python -m scripts.train <nazwa> --seed N`: **każdy przebieg to osobny proces**, więc pomiar VRAM
+  startuje z pustą kartą (w jednym procesie pamięć po poprzednim przebiegu zawyżała pomiar o ok. 0,4 GB).
+- Ukończone przebiegi (`results/<nazwa>/result.json`) są pomijane, przerwane wznawiane z checkpointu.
+  `--set` (np. LR w doborze) wymaga `--tag`, żeby nie nadpisać wyników głównych.
+  `--checkpoint-root` → Google Drive w Colab.
+
+### 5.6 Testy – `tests/test_train.py` (12 testów; łącznie 66 / 66)
+Konfiguracja i YAML zgodne z deklaracją, kształt harmonogramu LR, deterministyczne batche, padding,
+`label_loss` = strata biblioteki (wartość **i gradienty**), liczba parametrów LoRA, pełne przywrócenie
+stanu z checkpointu (wagi, optymalizator, LR, scaler, RNG) i odmowa przy innej konfiguracji, zapis adaptera.
+
+## Do zapamiętania na kolejne etapy (aktualizacja)
+- **Rozgrzewka LR jest istotna:** pierwszy krok Adama przesuwa każdy parametr o ok. pełne LR.
+  Bez rozgrzewki 1 krok przestawił model na „wszystko Sci/Tech”. Pełne FT po pierwszej epoce testu
+  spadło do val acc 0,36 (poniżej zero-shot), potem 0,78 → w etapie 7 sprawdzić niższe LR
+  lub dłuższą rozgrzewkę dla full.
+- Pamięć: QLoRA oszczędza ok. 0,5 GB (różnica rozmiaru wag), bo przy małym modelu dominują aktywacje.
+  To ważna obserwacja do raportu: zmierzyć na T4 i opisać, co składa się na VRAM.
+- Czasy i pamięć z laptopa (RTX 4050, Windows) są tylko orientacyjne. Pomiary do raportu: T4 w Colab.
+- Etap 6 (pilotaż Colab): sprawdzić wersje torch/transformers/peft/bitsandbytes w Colab i przypiąć
+  je w `requirements.txt`. Checkpointy na Google Drive.

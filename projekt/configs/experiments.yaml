@@ -1,0 +1,64 @@
+# Konfiguracje eksperymentów (deklaracja: B1-B3). Ziarno podaje się w komendzie: --seed 0 / 1 / 2.
+# Każdy wpis w "runs" = "defaults" + własne pola (nadpisują domyślne). Klucze = pola TrainConfig (src/train.py).
+# Liczby zmiennoprzecinkowe pisz Z KROPKĄ (2.0e-4), bo PyYAML czyta "2e-4" jako tekst.
+# learning_rate: wartości WSTĘPNE - ostateczne dobierzemy na walidacji w etapie 7.
+
+defaults:
+  epochs: 3
+  batch_size: 16
+  grad_accum: 1
+  warmup_ratio: 0.05
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  eval_batch_size: 16
+  lora_dropout: 0.05          # alfa LoRA nie jest podana -> domyślnie 2 * r
+
+runs:
+  # --- B1: pełne dostrajanie (1 ziarno) vs LoRA r=16 (3 ziarna) ---
+  full:
+    method: full
+    learning_rate: 2.0e-5
+
+  lora_r16_all:               # wspólna dla B1, B2 i B3
+    method: lora
+    lora_r: 16
+    lora_targets: all_linear
+    learning_rate: 2.0e-4
+
+  # --- B2: QLoRA NF4 vs LoRA fp16 (3 ziarna każda) ---
+  qlora_r16_all:
+    method: qlora
+    lora_r: 16
+    lora_targets: all_linear
+    learning_rate: 2.0e-4
+
+  # --- B3: ablacja: ranga r x moduły (1 ziarno; najlepsza: 3 ziarna) ---
+  lora_r4_all:
+    method: lora
+    lora_r: 4
+    lora_targets: all_linear
+    learning_rate: 2.0e-4
+
+  lora_r64_all:
+    method: lora
+    lora_r: 64
+    lora_targets: all_linear
+    learning_rate: 2.0e-4
+
+  lora_r4_attn:
+    method: lora
+    lora_r: 4
+    lora_targets: attention
+    learning_rate: 2.0e-4
+
+  lora_r16_attn:
+    method: lora
+    lora_r: 16
+    lora_targets: attention
+    learning_rate: 2.0e-4
+
+  lora_r64_attn:
+    method: lora
+    lora_r: 64
+    lora_targets: attention
+    learning_rate: 2.0e-4

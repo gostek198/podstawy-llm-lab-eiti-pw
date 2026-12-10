@@ -23,7 +23,8 @@ def load_model(dtype: torch.dtype = torch.float16, device: str = "cuda"):
     """Qwen2.5-0.5B-Instruct (przypięta rewizja), w trybie ewaluacji."""
     from transformers import AutoModelForCausalLM
 
-    model = AutoModelForCausalLM.from_pretrained(MODEL_ID, revision=MODEL_REVISION, dtype=dtype)
+    model = AutoModelForCausalLM.from_pretrained(MODEL_ID, revision=MODEL_REVISION, dtype=dtype,
+                                                 use_kernels=False)  # bez 'hub kernels' 
     return model.to(device).eval()
 
 
