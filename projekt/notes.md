@@ -245,3 +245,83 @@ w pilotażu (etap 6), uwzględniając padding w batchach.
 - **Etap 4:** punktowanie korzysta z `PromptFormatter.encode_prompt` i `label_ids`. Dla jednego newsa jest
   jeden prompt i 4 kontynuacje. `Sci/Tech` ma 4 składniki sumy, pozostałe etykiety po 2.
 - **Etap 5:** batche z dynamicznym paddingiem (`pad_token = <|endoftext|>`, `labels = -100` na paddingu).
+
+
+
+---
+
+## Etap 4 – Ewaluacja przez punktowanie etykiet (08–10.12.2026)
+
+**Do czego służył:** zbudować „miernik” projektu. Tym samym, przetestowanym kodem oceniany będzie
+każdy przebieg B1–B3. Do tego pomiar zero-shot jako linia bazowa i test poprawności całego łańcucha.
+
+### 4.1–4.2 PyTorch z GPU (lokalnie)
+- Sterownik NVIDIA 595.97 obsługuje CUDA do 13.2.
+- Zainstalowany **`torch 2.14.1+cu130`** z serwera PyTorch (`--index-url .../whl/cu130`). Zwykły PyPI
+  na Windowsie ma tylko wersję CPU.
+- RTX 4050 Laptop, 6,44 GB. Karta obsługuje bf16, ale **cały projekt liczy w fp16**, bo T4 w Colab
+  nie ma bf16, a ten sam kod ma działać w obu miejscach.
+
+### 4.3 Projekt punktowania (zgodnie z deklaracją, p. 4)
+- `score_sum(y) = Σ log p(tᵢ | prompt, t<ᵢ)` po wszystkich tokenach etykiety, z `<|im_end|>`
+  (teacher forcing). Predykcja = argmax. **Wynik główny.**
+- `score_mean = score_sum / liczba tokenów`: **kontrola wrażliwości** na długość etykiety.
+- `softmax(score_sum)`: rozkład nad klasami do „miękkiej” macierzy pomyłek.
+- Dla newsa batch 4 sekwencji (prompt + etykieta) w **jednym przejściu** przez model. Bez KV cache:
+  prościej i identycznie dla fp16, LoRA, QLoRA i R1.
+- Padding z prawej strony, `log_softmax` w fp32, `model.eval()` i `torch.inference_mode()`.
+- Zapisywane wyniki per przykład (indeks, etykieta, 4 wartości `score_sum`), **potrzebne do
+  sparowanego bootstrapu**.
+- Metryki zaimplementowane samodzielnie (`src/metrics.py`), bez scikit-learn.
+
+### 4.4 Implementacja – `src/metrics.py`, `src/scoring.py`
+- **Oszczędność pamięci:** słownik Qwen ma ok. 152 tys. tokenów. Pełne `model(...)` liczyłoby logity
+  dla każdej pozycji (ok. 5 GB dla 32 newsów). Zamiast tego: dekoder → stany ukryte tylko na pozycjach
+  przewidujących tokeny etykiet → `lm_head`. Matematycznie to samo, a pamięć spada do ok. 0,3 GB.
+- Przesunięcie o jeden: token na pozycji `p` jest przewidywany przez logit z pozycji `p−1`.
+- Funkcje: `load_model`, `score_batch`, `score_texts`, `run_evaluation`.
+- Pierwszy test na 2 zmyślonych newsach: NASA → Sci/Tech (−1,88), Real Madrid → Sports (−0,09).
+
+### 4.5 Testy – `tests/test_scoring.py` (11 testów; łącznie 54 / 54)
+- Metryki na ręcznie policzonych przykładach (accuracy, macierz pomyłek, F1, makro-F1, softmax).
+- Przykład, w którym suma i średnia dają różne predykcje (sens kontroli średnią).
+- **Kluczowy test:** szybkie punktowanie w batchu z paddingiem = **niezależna, naiwna implementacja**
+  (pełne `model(...)`, sekwencja po sekwencji). Model wczytany w fp32, tolerancja 1e-3.
+- Niezależność od paddingu i od wielkości batcha. Poprawna struktura wyników.
+
+### 4.6 Zero-shot na walidacji – `scripts/zero_shot.py` → `results/zero_shot_val.json`
+Model bez dostrajania, fp16. **Tylko walidacja**: test zostaje do jednorazowej oceny na końcu.
+
+| Wariant | accuracy | makro-F1 |
+|---|---|---|
+| **Suma (główny)** | **0,634** | **0,586** |
+| Średnia (kontrola) | 0,650 | 0,618 |
+
+Zgodność predykcji suma vs średnia: 98,2%. F1 per klasa (suma): World 0,705, Sports 0,93,
+Business 0,59, Sci/Tech 0,12.
+
+| prawdziwa \ przewidziana | World | Sports | Business | Sci/Tech |
+|---|---|---|---|---|
+| World | 147 | 5 | 97 | 1 |
+| Sports | 1 | 226 | 23 | 0 |
+| Business | 5 | 0 | 245 | 0 |
+| Sci/Tech | 14 | 5 | 215 | 16 |
+
+**Interpretacja:**
+- Wynik 63,4% przy 25% dla losowania potwierdza, że łańcuch dane → prompt → punktowanie → metryki działa.
+- **Model nadużywa klasy Business** (580 predykcji na 250 prawdziwych). Sci/Tech prawie zawsze
+  trafia do Business (215 / 250), bo wiele newsów Sci/Tech w ag_news dotyczy firm technologicznych.
+  Granica jest merytorycznie rozmyta, a model bez treningu nie zna konwencji zbioru.
+- Błędy są „pewne”: średni softmax dla prawdziwych Sci/Tech to 0,78 na Business.
+- **Kara za długość etykiety jest realna, ale mała:** średnia zamiast sumy podnosi liczbę predykcji
+  Sci/Tech z 17 do 35 i accuracy o 1,6 p.p., ale zmienia tylko 18 / 1000 predykcji. Główna przyczyna
+  błędów jest merytoryczna. Po dostrojeniu sprawdzę, czy zgodność suma vs średnia rośnie do ok. 100%.
+- Makro-F1 jest niższe od accuracy, bo ciągnie je w dół F1 = 0,12 dla Sci/Tech.
+- Zasoby (RTX 4050, tylko orientacyjnie): 33 ms / przykład przy batchu 16 newsów, szczytowo 1,6 GB.
+
+## Do zapamiętania na kolejne etapy (aktualizacja)
+- **Linia bazowa do raportu:** zero-shot 63,4% accuracy i 0,586 makro-F1 (val).
+- **Hipoteza do analizy:** czy LoRA i QLoRA uczą się rozróżniać Business i Sci/Tech równie dobrze
+  jak pełne dostrajanie (porównać F1 per klasa i macierze pomyłek).
+- **Etap 5:** po treningu ewaluacja przez `run_evaluation`, z zapisem wyników per przykład.
+  Sprawdzić wersję torch w Colab i wpisać wersje do `requirements.txt`.
