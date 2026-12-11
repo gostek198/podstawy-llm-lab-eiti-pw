@@ -9,7 +9,12 @@ Przykłady (z folderu projekt/):
 """
 import argparse
 import json
+import os
 from pathlib import Path
+
+# Przydział pamięci GPU bez fragmentacji (batche różnej długości). Musi być ustawione PRZED inicjalizacją CUDA,
+# więc przed importem torch (src.train importuje torch). Na Windows nieobsługiwane - PyTorch tylko ostrzeże.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import yaml
 
@@ -48,7 +53,7 @@ def describe(cfg: TrainConfig) -> str:
     adapter = ("wszystkie wagi" if cfg.method == "full"
                else f"r={cfg.lora_r} alfa={cfg.lora_alpha} {cfg.lora_targets}")
     return (f"{cfg.method:5s} | {adapter:28s} | lr={cfg.learning_rate:.1e} | "
-            f"epoki={cfg.epochs} | batch={cfg.batch_size}")
+            f"epoki={cfg.epochs} | batch={cfg.batch_size} | checkpointing={'tak' if cfg.gradient_checkpointing else 'nie'}")
 
 
 def main() -> None:
@@ -88,7 +93,7 @@ def main() -> None:
     result = run_training(cfg, output_dir, args.checkpoint_root / cfg.run_name)
     val, costs = result["final"]["val"], result["costs"]
     print(f"[{cfg.run_name}] KONIEC | val acc {val['accuracy']:.4f} | val F1 {val['macro_f1']:.4f} | "
-          f"VRAM {costs['peak_vram_train_gb']:.2f} GB | trening {costs['train_seconds_total']:.0f} s | "
+          f"VRAM {costs['peak_vram_train_gb']:.2f} GB (zarezerw. {costs['peak_vram_reserved_gb']:.2f}) | trening {costs['train_seconds_total']:.0f} s | "
           f"artefakt {costs['artifact_mb']:.1f} MB")
     if "test" in result["final"]:
         test = result["final"]["test"]

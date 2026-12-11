@@ -23,6 +23,15 @@ def test_config_alpha_defaults_to_two_r_and_validates():
         TrainConfig(run_name="t", method="lora", lora_targets="mlp")
 
 
+def test_gradient_checkpointing_default_follows_method():
+    """Domyślnie jak w deklaracji: full z checkpointingiem, lora/qlora bez; True/False wymusza."""
+    assert TrainConfig(run_name="t", method="full").gradient_checkpointing is True
+    assert TrainConfig(run_name="t", method="lora").gradient_checkpointing is False
+    assert TrainConfig(run_name="t", method="qlora").gradient_checkpointing is False
+    assert TrainConfig(run_name="t", method="lora", gradient_checkpointing=True).gradient_checkpointing is True
+    assert TrainConfig(run_name="t", method="full", gradient_checkpointing=False).gradient_checkpointing is False
+
+
 def test_experiments_yaml_matches_declaration():
     """8 konfiguracji: full, qlora r16 i ablacja LoRA r {4,16,64} x {all_linear, attention}."""
     experiments = load_experiments()
@@ -216,3 +225,28 @@ def test_save_artifact_writes_adapter_only(lora_setup, tmp_path):
     files = {p.name for p in (tmp_path / "final").iterdir()}
     assert {"adapter_config.json", "adapter_model.safetensors"} <= files
     assert size_mb == pytest.approx(8_798_208 * 4 / 1e6, rel=0.01)  # 8,8 mln parametrów x 4 B (fp32)
+
+
+@requires_gpu
+def test_checkpointing_on_lora_keeps_gradients(fmt, examples):
+    """Checkpointing przy zamrożonym modelu bazowym: gradienty MUSZĄ dojść do adapterów i być takie same."""
+    from src.train import build_model, checkpointing_enabled, label_loss, set_seed
+    batch = to_cuda(collate(examples, fmt.tok.pad_token_id))
+    grads = {}
+    for ckpt in (False, True):
+        cfg = TrainConfig(run_name="t", method="lora", lora_dropout=0.0, gradient_checkpointing=ckpt)
+        set_seed(0)                                                  # ta sama inicjalizacja adapterów
+        model = build_model(cfg)
+        assert checkpointing_enabled(model) == ckpt
+        model.train()
+        with torch.autocast("cuda", dtype=torch.float16):
+            loss = label_loss(model, batch)
+        loss.backward()
+        trainable = [p for p in model.parameters() if p.requires_grad]
+        assert all(p.grad is not None for p in trainable)            # każdy adapter dostał gradient
+        grads[ckpt] = torch.cat([p.grad.flatten().float() for p in trainable])
+        del model, loss
+        torch.cuda.empty_cache()
+    rel_err = ((grads[True] - grads[False]).norm() / grads[False].norm()).item()
+    assert grads[False].norm() > 0
+    assert rel_err < 1e-3, f"względny błąd gradientu {rel_err:.2e}"

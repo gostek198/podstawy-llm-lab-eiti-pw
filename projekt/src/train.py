@@ -6,6 +6,8 @@ Część 2 (krok 5.4): pętla treningowa, pomiary kosztów, checkpointy.
 Decyzje (notes.md, krok 5.1 i 5.3):
 - full : wagi fp32 + autocast fp16, AdamW 8-bit, gradient checkpointing.
 - lora : model bazowy fp16 (zamrożony), adaptery LoRA fp32, autocast fp16, bez checkpointingu.
+- gradient_checkpointing w konfiguracji: None = jak wyżej (full tak, lora/qlora nie); True/False
+  wymusza - do dodatkowego pomiaru pamięci (krok 6.5: metoda vs checkpointing).
 - qlora: jak lora, ale warstwy liniowe modelu bazowego w 4-bit NF4 (double quant., obliczenia fp16).
          BEZ prepare_model_for_kbit_training (rzutowałoby osadzenia na fp32 i włączało checkpointing)
          -> LoRA i QLoRA różnią się WYŁĄCZNIE kwantyzacją modelu bazowego.
@@ -60,6 +62,8 @@ class TrainConfig:
     # Do testów dymnych: ograniczenie liczby przykładów (None = wszystkie)
     max_train_examples: int | None = None
     max_eval_examples: int | None = None
+    # Gradient checkpointing: None -> domyślnie wg metody (full: tak, lora/qlora: nie, jak w deklaracji)
+    gradient_checkpointing: bool | None = None
 
     def __post_init__(self):
         if self.method not in METHODS:
@@ -68,6 +72,8 @@ class TrainConfig:
             raise ValueError(f"Nieznane lora_targets '{self.lora_targets}', dozwolone: {list(LORA_TARGETS)}")
         if self.lora_alpha is None:
             self.lora_alpha = 2 * self.lora_r
+        if self.gradient_checkpointing is None:
+            self.gradient_checkpointing = self.method == "full"
 
 
 # --- Budowa modelu -----------------------------------------------------------------------
@@ -98,7 +104,8 @@ def build_model(cfg: TrainConfig):
 
     if cfg.method == "full":
         model = _from_pretrained(dtype=torch.float32)
-        enable_activation_checkpointing(model)
+        if cfg.gradient_checkpointing:
+            enable_activation_checkpointing(model)
         model.config.use_cache = False   # pamięć podręczna uwagi służy do generowania, nie do treningu
         return model.to("cuda")
 
@@ -112,8 +119,19 @@ def build_model(cfg: TrainConfig):
             bnb_4bit_compute_dtype=torch.float16,
         )
         model = _from_pretrained(quantization_config=quant, dtype=torch.float16, device_map={"": 0})
+    if cfg.gradient_checkpointing:       # use_reentrant=False -> gradienty dochodzą do adapterów LoRA
+        enable_activation_checkpointing(model)
     model.config.use_cache = False
     return add_lora(model, cfg)
+
+
+def checkpointing_enabled(model) -> bool:
+    """Czy gradient checkpointing jest włączony (nowa nazwa atrybutu w transformers 5.x, stara jako zapas)."""
+    if hasattr(model, "get_base_model"):
+        model = model.get_base_model()
+    if hasattr(model, "is_activation_checkpointing"):
+        return bool(model.is_activation_checkpointing)
+    return bool(getattr(model, "is_gradient_checkpointing", False))
 
 
 def add_lora(model, cfg: TrainConfig):
@@ -348,7 +366,8 @@ def _environment() -> dict:
     import transformers
 
     env = {"gpu": torch.cuda.get_device_name(0), "torch": torch.__version__,
-           "transformers": transformers.__version__, "peft": peft.__version__}
+           "transformers": transformers.__version__, "peft": peft.__version__,
+           "cuda_alloc_conf": os.environ.get("PYTORCH_CUDA_ALLOC_CONF")}
     try:
         import bitsandbytes
         env["bitsandbytes"] = bitsandbytes.__version__
@@ -394,7 +413,8 @@ def run_training(cfg: TrainConfig, output_dir: Path, checkpoint_dir: Path,
         t0 = time.perf_counter()
         stats = train_one_epoch(model, optimizer, scheduler, scaler, batches, cfg, fmt.tok.pad_token_id, progress)
         train_seconds = time.perf_counter() - t0
-        peak_train_gb = torch.cuda.max_memory_allocated() / 1e9
+        peak_train_gb = torch.cuda.max_memory_allocated() / 1e9       # zajęta przez tensory (deklaracja)
+        peak_reserved_gb = torch.cuda.max_memory_reserved() / 1e9     # zarezerwowana przez PyTorch (decyduje o OOM)
 
         t1 = time.perf_counter()
         val_res = _evaluate(model, fmt, val, cfg, progress)
@@ -415,9 +435,11 @@ def run_training(cfg: TrainConfig, output_dir: Path, checkpoint_dir: Path,
             "optimizer_steps": stats["optimizer_steps"],
             "skipped_steps": stats["skipped_steps"],
             "peak_vram_train_gb": round(peak_train_gb, 3),
+            "peak_vram_reserved_gb": round(peak_reserved_gb, 3),
         })
         print(f"[{cfg.run_name}] epoka {epoch}: strata {stats['loss']:.4f} | val acc {val_res['accuracy']:.4f} "
-              f"| val F1 {val_res['macro_f1']:.4f} | {train_seconds:.0f} s | VRAM {peak_train_gb:.2f} GB")
+              f"| val F1 {val_res['macro_f1']:.4f} | {train_seconds:.0f} s | VRAM {peak_train_gb:.2f} GB "
+              f"(zarezerw. {peak_reserved_gb:.2f} GB)")
         save_checkpoint(checkpoint_dir, model, optimizer, scheduler, scaler, epoch, history, cfg)
 
         if stop_after_epoch is not None and epoch >= stop_after_epoch:
@@ -443,6 +465,7 @@ def run_training(cfg: TrainConfig, output_dir: Path, checkpoint_dir: Path,
         "params": {"trainable": trainable, "total": total, "trainable_pct": 100 * trainable / total},
         "costs": {
             "peak_vram_train_gb": max(h["peak_vram_train_gb"] for h in history),
+            "peak_vram_reserved_gb": max(h["peak_vram_reserved_gb"] for h in history),
             "step_time_mean_s": float(np.mean([h["step_time_mean_s"] for h in history])),
             "epoch_train_seconds_mean": float(np.mean([h["train_seconds"] for h in history])),
             "train_seconds_total": round(sum(h["train_seconds"] for h in history), 2),
