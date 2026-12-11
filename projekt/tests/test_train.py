@@ -250,3 +250,20 @@ def test_checkpointing_on_lora_keeps_gradients(fmt, examples):
     rel_err = ((grads[True] - grads[False]).norm() / grads[False].norm()).item()
     assert grads[False].norm() > 0
     assert rel_err < 1e-3, f"względny błąd gradientu {rel_err:.2e}"
+
+
+@requires_gpu
+def test_run_training_end_to_end(tmp_path):
+    """Mały pełny przebieg: wyniki zapisane, walidacja końcowa = ostatnia epoka, checkpoint usunięty."""
+    import json
+
+    from src.train import CHECKPOINT_FILE, run_training
+    cfg = TrainConfig(run_name="e2e", method="lora", batch_size=8, epochs=1,
+                      max_train_examples=16, max_eval_examples=16)
+    result = run_training(cfg, tmp_path / "out", tmp_path / "ckpt", progress=False)
+    assert result["final"]["val"]["accuracy"] == result["history"][-1]["val_accuracy"]
+    assert not (tmp_path / "ckpt" / CHECKPOINT_FILE).exists()                  # usunięty po sukcesie
+    assert (tmp_path / "ckpt" / "final" / "adapter_model.safetensors").exists()
+    saved = json.loads((tmp_path / "out" / "result.json").read_text(encoding="utf-8"))
+    assert len(saved["history"]) == 1 and saved["costs"]["artifact_mb"] > 30
+    assert (tmp_path / "out" / "predictions_val.json").exists()

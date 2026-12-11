@@ -420,3 +420,83 @@ stanu z checkpointu (wagi, optymalizator, LR, scaler, RNG) i odmowa przy innej k
 - Czasy i pamięć z laptopa (RTX 4050, Windows) są tylko orientacyjne. Pomiary do raportu: T4 w Colab.
 - Etap 6 (pilotaż Colab): sprawdzić wersje torch/transformers/peft/bitsandbytes w Colab i przypiąć
   je w `requirements.txt`. Checkpointy na Google Drive.
+## Etap 6 – Pilotaż w Google Colab, Tesla T4 (11.12.2026)
+
+Cel: sprawdzić kod na docelowej karcie, zmierzyć prawdziwe koszty metod, przetestować wznawianie
+z Google Drive i oszacować czas GPU etapu 7.
+
+### 6.1–6.3 Środowisko Colab
+- Tesla T4, 15 360 MiB, sterownik 580.82, CUDA 13.0, Python 3.13.18.
+- Preinstalowane: torch **2.14.1+cu130 (identyczny jak lokalnie)**, peft 0.22.0, accelerate 1.16.0.
+  Doinstalowane do wersji lokalnych: transformers 5.24.1 → **5.27.0**, datasets 5.0.1 → **5.2.0**,
+  bitsandbytes (brak) → **0.50.2**. numpy zostaje 2.4.6 (podział danych to plik JSON z sumami SHA-256,
+  a `default_rng` daje te same liczby w numpy 2.x).
+- `bf16: True` na T4 to tylko emulacja (brak sprzętowego bf16), więc zostajemy przy fp16.
+- Niegroźne komunikaty: konflikt `cudf`/`pyarrow` (nie używamy cudf), ostrzeżenie peft o starym torchao.
+- **Komórka startowa** (każda nowa sesja): `pip install` przypiętych wersji → `drive.mount` →
+  `git clone` → `%cd /content/repo/projekt`. W świeżej maszynie restart sesji nie jest potrzebny.
+- Trwałość: `/content` znika po rozłączeniu. Checkpointy i wyniki → `MyDrive/llm_projekt/`.
+
+### 6.4 Testy na T4
+65 passed, 1 skipped (test odtwarzania podziału od zera wymaga tej samej wersji numpy, a plik JSON jest
+źródłem prawdy). Dane bit w bit takie same jak lokalnie (sumy SHA-256).
+Jeden test gradientów był zbyt surowy (porównanie element po elemencie: 17 z 4,36 mln elementów różniło się
+o 3,5·10⁻⁶, bo cuBLAS dobiera algorytm do kształtu macierzy i typu GPU) → zamieniony na **względny błąd
+całego gradientu < 10⁻⁴** (szum zaokrągleń ~10⁻⁶, prawdziwy błąd ~1).
+
+### 6.5 Pilotaż: 800 przykładów, 1 epoka (50 kroków), batch 16
+| | krok | szczytowy VRAM | ewaluacja | artefakt | val acc po 50 krokach |
+|---|---|---|---|---|---|
+| full (z checkpointingiem) | 0,707 s | 5,56 GB | 36 ms/przykład | 988 MB | 0,910 |
+| lora | 0,501 s | 8,86 GB | 48 ms/przykład | 35 MB | 0,900 |
+| qlora | 0,443 s | 8,11 GB | 47 ms/przykład | 35 MB | 0,900 |
+
+**Odkrycie: LoRA zużywała więcej pamięci niż pełne FT.** Przyczyna: checkpointing (wg deklaracji) ma tylko
+full, a przy małym modelu i batchu 16 pamięć to głównie **aktywacje** (ok. 7 GB), nie wagi.
+→ Dodane pole `gradient_checkpointing` (domyślnie jak w deklaracji) i **dodatkowy pomiar pamięci**:
+
+| metoda | bez checkpointingu | z checkpointingiem | koszt czasu checkpointingu |
+|---|---|---|---|
+| full | 11,44 GB (krok 0,592 s) | 5,55 GB (0,710 s) | +20% |
+| lora | 8,72 GB (0,482 s) | 1,83 GB (0,714 s) | +48% |
+| qlora | 8,05 GB (0,468 s) | **1,14 GB** (0,659 s) | +41% |
+
+- Przy równych warunkach (z checkpointingiem): LoRA −67% wobec full, QLoRA −38% wobec LoRA i −79% wobec full.
+  Bez checkpointingu różnice giną w aktywacjach (LoRA −24%, QLoRA −8%).
+- QLoRA oszczędza stałe ok. 0,7 GB = różnica rozmiaru wag modelu bazowego (fp16 vs 4-bit).
+- Checkpointing nie zmienia obliczeń: identyczna strata z nim i bez (np. LoRA 0,2702 w obu).
+- Pełne FT bez checkpointingu mieści się na T4 (11,4 GB), zostajemy jednak przy deklaracji.
+- QLoRA minimalnie szybsza od LoRA także przy odwróconej kolejności (nie jest to efekt rozgrzewania karty).
+  Hipoteza: T4 ma wolną pamięć (320 GB/s), krótkie batche → mnożenia czekają na wczytanie wag, a wagi 4-bit
+  to 4× mniej danych. Do potwierdzenia na 3 ziarnach.
+- Ostrzeżenie OOM w QLoRA mimo 8 GB zajętych z 15: **fragmentacja** (batche różnej długości) →
+  `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` (w `scripts/train.py`) i zapis pamięci zarezerwowanej
+  (`peak_vram_reserved_gb`). Potem zarezerwowana tylko o 0,1–0,6 GB większa od zajętej, bez ostrzeżeń.
+
+### 6.6 Twarde przerwanie i wznowienie
+- W Colab trzy próby ręcznego „Odłącz i usuń środowisko” trafiły już po końcu treningu (podgląd w przeglądarce
+  bardzo się opóźnia). Potwierdziły jednak, że pliki na Drive przetrwały usunięcie maszyny, komórka startowa
+  stawia środowisko od zera, a ukończone przebiegi są pomijane.
+- Test automatyczny (lokalnie): trening w tle → checkpoint epoki 0 → **zabicie procesu w kroku 87/200 epoki 1**
+  → na dysku tylko `checkpoint.pt` → ta sama komenda: `Wznawiam: ukończone epoki 0..0, start od epoki 1` →
+  dokończenie, historia obu epok w `result.json`. Tracimy tylko niedokończoną epokę.
+
+### 6.7 Szacunek czasu GPU (T4)
+- Pełny przebieg (3 × 250 kroków + ewaluacje walidacji + test): full ok. 13,5 min, lora ok. 11,5 min,
+  qlora ok. 11 min.
+- Dobór LR (LoRA 3 wartości, full 3 wartości, tylko walidacja): ok. 1,1 h.
+- B1–B3 (12–14 przebiegów z testem): ok. 2,3–2,7 h. **Razem etap 7: ok. 3,5–4 h GPU** (2–3 sesje Colab).
+
+### 6.8 Poprawki przed etapem 7
+- Walidacja końcowa = wynik po ostatniej epoce (bez powtórnej, identycznej ewaluacji: ok. 1 min na przebieg).
+- `checkpoint.pt` usuwany po zapisaniu `result.json` (służy tylko do wznawiania; full: 3 GB na przebieg,
+  a 4 przebiegi full przekroczyłyby 15 GB darmowego Drive).
+- Test całego `run_training` od początku do końca. **Łącznie 69 / 69 testów.**
+- `requirements.txt`: wersje przypięte (transformers 5.27.0, peft 0.22.0, bitsandbytes 0.50.2,
+  accelerate 1.16.0, datasets 5.2.0, pytest 9.2.0); usunięty nieużywany scikit-learn.
+
+## Do zapamiętania na kolejne etapy (aktualizacja)
+- **Do raportu:** VRAM rozłożyć na wagi / gradienty / optymalizator / aktywacje. Podać oba warianty
+  (z checkpointingiem i bez), bo główny wniosek o oszczędności zależy od kontroli aktywacji.
+- Etap 7: najpierw dobór LR (LoRA, full osobno), wybrany LR LoRA stosujemy też do QLoRA i ablacji
+  (QLoRA różni się od LoRA wyłącznie kwantyzacją). Test tylko w finalnych przebiegach (`--eval-test`).

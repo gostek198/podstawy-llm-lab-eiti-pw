@@ -407,6 +407,7 @@ def run_training(cfg: TrainConfig, output_dir: Path, checkpoint_dir: Path,
         print(f"[{cfg.run_name}] Wznawiam: ukończone epoki 0..{last_epoch}, start od epoki {start_epoch}.")
 
     # 3. Epoki.
+    val_res = None                       # wynik walidacji po ostatniej epoce (używany na końcu)
     for epoch in range(start_epoch, cfg.epochs):
         batches = epoch_batches(train_examples, cfg.batch_size, cfg.seed, epoch)
         torch.cuda.reset_peak_memory_stats()
@@ -447,7 +448,9 @@ def run_training(cfg: TrainConfig, output_dir: Path, checkpoint_dir: Path,
             return None
 
     # 4. Koniec: ewaluacja końcowa, artefakt, wyniki.
-    final = {"val": _evaluate(model, fmt, val, cfg, progress)}
+    # Walidacja końcowa = wynik po ostatniej epoce (ten sam model, więc bez powtórnej ewaluacji).
+    # Wyjątek: wszystkie epoki były już w checkpoincie (przerwanie tuż przed końcem) -> oceniamy teraz.
+    final = {"val": val_res if val_res is not None else _evaluate(model, fmt, val, cfg, progress)}
     if cfg.eval_test:
         test = _subset(splits["test"], cfg.max_eval_examples)
         final["test"] = _evaluate(model, fmt, test, cfg, progress)
@@ -480,4 +483,6 @@ def run_training(cfg: TrainConfig, output_dir: Path, checkpoint_dir: Path,
     }
     (output_dir / "result.json").write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n",
                                             encoding="utf-8")
+    # Checkpoint służy tylko do wznawiania. Po zapisaniu wyników usuwamy go (full: ok. 3 GB na Drive).
+    (checkpoint_dir / CHECKPOINT_FILE).unlink(missing_ok=True)
     return result
