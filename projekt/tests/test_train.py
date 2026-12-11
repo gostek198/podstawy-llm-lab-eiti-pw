@@ -158,7 +158,8 @@ def test_label_loss_gradients_equal_library_gradients(fp32_model, fmt, examples)
         for p in fp32_model.parameters():
             p.requires_grad_(True)
     assert grads[0].abs().sum() > 0
-    torch.testing.assert_close(grads[1], grads[0], rtol=1e-3, atol=1e-6)
+    rel_err = ((grads[1] - grads[0]).norm() / grads[0].norm()).item()   # względny błąd całego gradientu
+    assert rel_err < 1e-4, f"względny błąd gradientu {rel_err:.2e}"     # szum zaokrągleń ~1e-6, błąd ~1
 
 
 @requires_gpu
