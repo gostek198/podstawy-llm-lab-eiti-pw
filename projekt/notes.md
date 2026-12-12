@@ -500,3 +500,34 @@ full, a przy małym modelu i batchu 16 pamięć to głównie **aktywacje** (ok. 
   (z checkpointingiem i bez), bo główny wniosek o oszczędności zależy od kontroli aktywacji.
 - Etap 7: najpierw dobór LR (LoRA, full osobno), wybrany LR LoRA stosujemy też do QLoRA i ablacji
   (QLoRA różni się od LoRA wyłącznie kwantyzacją). Test tylko w finalnych przebiegach (`--eval-test`).
+
+---
+
+## Etap 7 – Eksperymenty w Google Colab, Tesla T4 (12.12.2026)
+
+Notatnik: `etap7_eksperymenty.ipynb` (Colab). Wyniki: Drive `llm_projekt/results/`, artefakty: `llm_projekt/checkpoints/`.
+
+### 7.3 Dobór LR (tylko walidacja, ziarno 0, 3 epoki, pełne 4000 / 1000 przykładów)
+Komenda: `python -m scripts.train <nazwa> --seed 0 --tag lr<LR> --set learning_rate=<LR>` (bez `--eval-test`).
+
+| przebieg | LR | val F1 po epokach 0 → 1 → 2 | final acc | final F1 | trening |
+|---|---|---|---|---|---|
+| full | 1.0e-5 | 0.9017 → 0.8975 → 0.9041 | 0.9040 | 0.9041 | 526 s |
+| full | **2.0e-5** | 0.8784 → 0.9005 → 0.9044 | 0.9040 | **0.9044** | 538 s |
+| full | 5.0e-5 | 0.8748 → 0.8741 → 0.8866 | 0.8860 | 0.8866 | 542 s |
+| LoRA r16 all | **1.0e-4** | 0.9032 → 0.9005 → 0.9132 | 0.9130 | **0.9132** | 339 s |
+| LoRA r16 all | 2.0e-4 | 0.9078 → 0.8965 → 0.9001 | 0.9000 | 0.9001 | 346 s |
+| LoRA r16 all | 5.0e-4 | 0.8881 → 0.8962 → 0.9029 | 0.9030 | 0.9029 | 347 s |
+
+VRAM (alok./zarezerw.): full 5.55/6.17 GB (z checkpointingiem), LoRA 8.72/8.88 GB (bez).
+
+**Wybór (reguła: val macro-F1 po ostatniej epoce):** full **2.0e-5**, rodzina LoRA (LoRA, QLoRA, ablacja) **1.0e-4**
+→ wpisane do `configs/experiments.yaml`.
+
+**Obserwacje do raportu:**
+- Strata treningowa spada do ~0.01–0.03, a val F1 stoi na ~0.90 od 1. epoki → szybkie dopasowanie do treningu.
+- Za wysoki LR wyraźnie szkodzi (full 5e-5: −1.8 pp). Pozostałe różnice ~1 pp są na granicy szumu
+  (1000 przykładów walidacyjnych, 1 ziarno: SE ≈ 0.9 pp); full 1e-5 vs 2e-5 to praktycznie remis.
+- Ograniczenie: dla LoRA najlepszy LR leży na brzegu siatki (1e-4), mniejszych wartości nie sprawdzano.
+- Po resecie środowiska Colab zmienne znikają (`NameError: DRIVE_DIR`) – zawsze najpierw komórka startowa;
+  wyniki na Drive są bezpieczne.
