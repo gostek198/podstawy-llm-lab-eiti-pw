@@ -234,3 +234,5 @@ runs/
 # Sekrety
 .env
 lab03/phi-*/
+# Dokumenty prywatne (deklaracja, materiały) - tylko lokalnie
+dokumenty/

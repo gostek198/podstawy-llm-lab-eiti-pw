@@ -1,0 +1,1578 @@
+% Lab 4 – RAG 1: retrievery i rerankery — notatki techniczne do wstępu
+% Kompilacja: pdflatex Lab4_notatka_wstep.tex (dwa razy, dla spisu treści)
+\documentclass[11pt,a4paper]{article}
+
+% ---------- język i czcionki ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[polish]{babel}
+\usepackage{microtype}
+
+% ---------- układ strony ----------
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{parskip}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Lab 4 -- RAG 1: retrievery i rerankery}
+\fancyhead[R]{\small Notatki techniczne}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- matematyka, tabele, kolory ----------
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,multirow}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\definecolor{akcent}{HTML}{1F4E79}
+\definecolor{bm}{HTML}{B8860B}      % BM25 – złoty
+\definecolor{bi}{HTML}{2E75B6}      % bi-encoder – niebieski
+\definecolor{cr}{HTML}{C0392B}      % cross-encoder – czerwony
+\definecolor{fu}{HTML}{6C3483}      % fuzja – fioletowy
+\definecolor{ok}{HTML}{1E8449}      % zielony
+\definecolor{kodtlo}{HTML}{F5F7FA}
+\definecolor{kodkom}{HTML}{6A737D}
+\definecolor{kodstr}{HTML}{A31515}
+\definecolor{kodkw}{HTML}{0033B3}
+
+\usepackage[colorlinks=true,linkcolor=akcent,urlcolor=bi]{hyperref}
+
+% ---------- ramki ----------
+\usepackage[most]{tcolorbox}
+\newtcolorbox{intuicja}[1][Intuicja]{enhanced,breakable,colback=bi!5,colframe=bi,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{uwaga}[1][Uwaga]{enhanced,breakable,colback=cr!5,colframe=cr,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{wlab}[1][Gdzie to jest w labie]{enhanced,breakable,colback=ok!5,colframe=ok,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{definicja}[1]{enhanced,breakable,colback=akcent!4,colframe=akcent,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+% wyróżniona ramka „do zapamiętania”
+\newtcolorbox{zapamietaj}[1]{enhanced,colback=fu!5,colframe=fu,coltitle=white,
+  colbacktitle=fu,fonttitle=\bfseries,title={#1},attach boxed title to top left={xshift=8pt,yshift=-2mm},
+  boxed title style={sharp corners,boxrule=0pt},boxrule=1pt,arc=3pt,
+  borderline west={4pt}{0pt}{fu},left=10pt,right=8pt,top=8pt,bottom=6pt}
+
+% ---------- kod ----------
+\usepackage{listings}
+\lstdefinestyle{py}{
+  language=Python,
+  backgroundcolor=\color{kodtlo},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{kodkw}\bfseries,
+  commentstyle=\color{kodkom}\itshape,
+  stringstyle=\color{kodstr},
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{black!15},
+  framesep=4pt,
+  xleftmargin=6pt,xrightmargin=6pt,
+  columns=fullflexible,
+  keepspaces=true,
+  extendedchars=true,
+  literate={ą}{{\k{a}}}1 {ć}{{\'c}}1 {ę}{{\k{e}}}1 {ł}{{\l{}}}1 {ń}{{\'n}}1
+           {ó}{{\'o}}1 {ś}{{\'s}}1 {ź}{{\'z}}1 {ż}{{\.z}}1
+           {Ą}{{\k{A}}}1 {Ć}{{\'C}}1 {Ę}{{\k{E}}}1 {Ł}{{\L{}}}1 {Ń}{{\'N}}1
+           {Ó}{{\'O}}1 {Ś}{{\'S}}1 {Ź}{{\'Z}}1 {Ż}{{\.Z}}1 {–}{{--}}1,
+}
+\lstset{style=py}
+\newcommand{\kod}[1]{\texttt{#1}}
+
+% ---------- rysunki ----------
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc,backgrounds,shapes.geometric}
+\tikzset{
+  blok/.style={draw,rounded corners=3pt,thick,align=center,minimum height=9mm,
+               inner sep=4pt,font=\small},
+  tekst/.style={draw,dashed,rounded corners=2pt,align=center,font=\small\itshape,
+                inner sep=4pt,fill=black!3},
+  strz/.style={-{Stealth[length=2.6mm]},thick},
+}
+
+\title{\vspace{-1.2cm}\textbf{\color{akcent}Lab 4 -- RAG 1: retrievery i rerankery}\\[4pt]
+\large Notatki techniczne: BM25, bi-encoder, cross-encoder, fuzja wyników i~metryki}
+\author{Podstawy wielkich modeli językowych z zastosowaniami -- EiTI PW}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{center}
+\begin{minipage}{0.9\textwidth}
+\small\textbf{O czym są te notatki.} Lab 4 to pierwsza połowa systemu RAG, czyli komponent
+\emph{wyszukiwania}. Notatki opisują trzy sposoby oceniania, czy tekst odpowiada na pytanie
+(BM25, bi-encoder, cross-encoder), sposób ich łączenia (RRF), przygotowanie korpusu (pasaże)
+i metryki jakości (Recall, MRR, nDCG). Najwięcej miejsca poświęcam bi-encoderowi
+i cross-encoderowi, bo to na nich opiera się cała współczesna wyszukiwarka neuronowa.
+
+\smallskip
+\textbf{Układ.} \emph{Część I} to wstęp teoretyczny. \emph{Część II} opisuje realizację
+zadań 1--4: kod z~omówieniem, uzyskane wyniki, porównania i~wnioski. Na końcu jest
+słowniczek pojęć.
+\end{minipage}
+\end{center}
+
+\begin{definicja}{Kluczowe pojęcie: pasaż}
+\textbf{Pasaż} to fragment artykułu z~Wikipedii o~długości ok.\ 120 słów z~tytułem artykułu
+na początku (np.\ ,,Wisła: Najdłuższa rzeka Polski\ldots''). Jest to najmniejsza jednostka
+tekstu, którą wyszukiwarka indeksuje, porównuje z~pytaniem i~zwraca jako wynik.
+\end{definicja}
+
+\tableofcontents
+
+\part{Wstęp teoretyczny}
+
+% =====================================================================
+\section{RAG i rola wyszukiwarki}
+% =====================================================================
+
+\begin{definicja}{RAG -- Retrieval-Augmented Generation}
+System, w którym model językowy przed udzieleniem odpowiedzi \textbf{wyszukuje} w~zewnętrznej
+bazie dokumentów fragmenty związane z~pytaniem, a następnie generuje odpowiedź
+\textbf{na ich podstawie} (fragmenty trafiają do promptu jako kontekst).
+\end{definicja}
+
+System RAG składa się z dwóch części:
+\begin{enumerate}
+  \item \textbf{Retriever} (wyszukiwarka) -- dla pytania $q$ zwraca $k$ najbardziej
+        pasujących pasaży z~korpusu $\mathcal{D}$. \emph{To jest temat labu 4.}
+  \item \textbf{Generator} (LLM) -- dostaje pytanie i znalezione pasaże, pisze odpowiedź.
+        Temat labu 5.
+\end{enumerate}
+
+\begin{intuicja}[Dlaczego wyszukiwarka jest tak ważna]
+Generator widzi \emph{tylko} to, co mu poda wyszukiwarka. Jeśli właściwego pasażu nie ma
+w~top-$k$, model albo odpowie ,,nie wiem'', albo -- co gorsze -- zmyśli odpowiedź
+(halucynacja). Jakość całego RAG jest więc ograniczona z~góry przez jakość retrievera.
+\end{intuicja}
+
+\paragraph{Co to jest ,,dokument''?} Pojęcie jest płynne: akapit, strona, rozdział. W~labie
+dokumentem jest \textbf{pasaż} -- fragment artykułu Wikipedii o~długości ok.\ 120 słów
+(szczegóły w~sekcji~\ref{sec:pasaze}).
+
+\paragraph{Dwie rodziny metod wyszukiwania.}
+\begin{itemize}
+  \item \textbf{Leksykalne (rzadkie, \emph{sparse})} -- porównują \emph{słowa}. Klasyk: BM25.
+  \item \textbf{Semantyczne (gęste, \emph{dense})} -- porównują \emph{znaczenie} przy pomocy
+        sieci neuronowych typu Transformer. Dwie architektury: \textbf{bi-encoder}
+        i~\textbf{cross-encoder}.
+\end{itemize}
+Nazwy ,,rzadkie/gęste'' pochodzą od reprezentacji: w~BM25 tekst to wektor o~długości
+słownika (setki tysięcy pozycji, prawie same zera), w~bi-encoderze -- krótki wektor
+(np.\ 768 liczb), w~którym wszystkie pozycje są niezerowe.
+
+% =====================================================================
+\section{Wyszukiwanie leksykalne: BM25}
+% =====================================================================
+
+\subsection{Wzór i jego składniki}
+
+BM25 (\emph{Best Matching 25}) przypisuje dokumentowi $D$ wynik względem zapytania
+$Q = (q_1,\dots,q_n)$:
+\[
+\boxed{\;
+\mathrm{BM25}(D,Q) \;=\; \sum_{i=1}^{n} \mathrm{IDF}(q_i)\cdot
+\frac{f(q_i,D)\,(k_1+1)}{f(q_i,D) + k_1\left(1-b+b\,\dfrac{|D|}{\mathrm{avgdl}}\right)}
+\;}
+\]
+
+\begin{center}
+\begin{tabularx}{0.95\textwidth}{>{\centering\arraybackslash}p{2.6cm}X}
+\toprule
+\textbf{Symbol} & \textbf{Znaczenie} \\
+\midrule
+$f(q_i,D)$ & ile razy słowo $q_i$ występuje w dokumencie $D$ (\emph{term frequency}) \\
+$|D|$, $\mathrm{avgdl}$ & długość dokumentu w słowach i średnia długość dokumentu w korpusie \\
+$\mathrm{IDF}(q_i)$ & $\log\dfrac{N - n(q_i) + 0{,}5}{n(q_i)+0{,}5}$, gdzie $N$ -- liczba dokumentów,
+  $n(q_i)$ -- liczba dokumentów zawierających $q_i$ \\
+$k_1$ & nasycenie częstości (w \kod{rank\_bm25} domyślnie $1{,}5$) \\
+$b$ & siła normalizacji długością (domyślnie $0{,}75$) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{intuicja}[Co robi każdy element wzoru]
+\begin{itemize}
+  \item \textbf{IDF} -- słowa \emph{rzadkie} są cenne. ,,Wisła'' występuje w~niewielu
+        pasażach, więc trafienie w~nie dużo mówi; ,,rok'' jest wszędzie, więc mówi mało.
+  \item \textbf{Nasycenie ($k_1$)} -- piąte wystąpienie słowa podnosi wynik dużo mniej niż
+        pierwsze. Ułamek dąży do $k_1+1$, gdy $f\to\infty$, więc spamowanie słowem nie pomaga.
+  \item \textbf{Normalizacja długości ($b$)} -- długi dokument ma więcej słów ,,przypadkiem'',
+        więc jego trafienia ważą trochę mniej.
+\end{itemize}
+\end{intuicja}
+
+\subsection{Tokenizacja -- od czego zależy jakość BM25}
+
+BM25 porównuje \emph{tokeny} (słowa po obróbce), więc to, jak dzielimy tekst, decyduje
+o~wyniku:
+\begin{enumerate}
+  \item \textbf{Małe litery} -- ,,Polski'' i ,,polski'' to ten sam token.
+  \item \textbf{Usunięcie interpunkcji} -- \kod{"polski?".split(" ")} daje token
+        \kod{polski?}, który nie pasuje do \kod{polski}. Rozwiązanie:
+        \kod{re.findall(r"\textbackslash w+", text.lower())}.
+  \item \textbf{Stop-words} -- usuwamy słowa funkcyjne (,,i'', ,,w'', ,,jest'', ,,się''),
+        które nic nie mówią o~temacie.
+  \item \textbf{Normalizacja form wyrazów} -- \emph{problem języka polskiego}:
+        ,,Warszawa'', ,,Warszawy'', ,,Warszawie'' to dla BM25 trzy różne słowa.
+        \begin{itemize}
+          \item \emph{lematyzacja} -- sprowadzenie do formy słownikowej (spaCy
+                \kod{pl\_core\_news\_sm}, Morfeusz2): dokładna, ale wolniejsza;
+          \item \emph{stemming} -- obcięcie końcówki (\kod{pystempel} albo najprostsze
+                ,,pierwsze 5--6 znaków''): szybki, ale zgrubny.
+        \end{itemize}
+\end{enumerate}
+
+\subsection{Mocne i słabe strony}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{XX}
+\toprule
+\textbf{\color{ok}Zalety} & \textbf{\color{cr}Wady} \\
+\midrule
+bardzo szybki, nie wymaga GPU ani trenowania &
+nie rozumie synonimów ani parafraz (,,automoto'' $\neq$ ,,motoryzacyjny'') \\
+świetny dla nazw własnych, liczb, kodów, rzadkich terminów &
+wrażliwy na fleksję (problem polskiego) \\
+wynik łatwy do wyjaśnienia (,,pasuje, bo zawiera słowo X'') &
+brak wspólnych słów $\Rightarrow$ wynik $0$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{uwaga}[Zerowy wynik BM25]
+Gdy żadne słowo zapytania nie występuje w~korpusie, wszystkie wyniki są równe $0$, a~mimo
+to \kod{get\_top\_n} zwraca ,,najlepszy'' dokument (przy remisie -- dowolny). W~wyszukiwarce
+pasaże z~wynikiem $0$ trzeba odrzucać -- nie są trafieniami.
+\end{uwaga}
+
+% =====================================================================
+\section{Wspólny fundament: enkoder Transformer}
+% =====================================================================
+
+Zarówno bi-encoder, jak i cross-encoder zbudowane są z~tego samego klocka -- \textbf{enkodera
+Transformer} (rodzina BERT/RoBERTa). Warto rozumieć, co on robi, bo różnica między obiema
+architekturami polega wyłącznie na tym, \emph{co} podajemy na wejście i \emph{co} odczytujemy
+z~wyjścia.
+
+\begin{enumerate}
+  \item \textbf{Tokenizacja} -- tekst dzielony jest na tokeny podsłowne (np.\ ,,Warszawa''
+        $\to$ ,,War'', ,,szawa''); dochodzą tokeny specjalne: \kod{[CLS]} na początku
+        i~\kod{[SEP]} jako separator/koniec (w RoBERTa: \kod{<s>} i~\kod{</s>}).
+  \item \textbf{Embedding} -- każdy token zamieniany jest na wektor (np.\ 768 liczb)
+        plus informacja o~pozycji.
+  \item \textbf{$L$ warstw self-attention + MLP} -- w każdej warstwie \emph{każdy} token
+        ,,patrzy'' na \emph{wszystkie} pozostałe tokeny wejścia (atencja dwukierunkowa,
+        bez maski przyczynowej) i aktualizuje swój wektor o~kontekst.
+  \item \textbf{Wyjście} -- dla każdego tokenu wejścia jeden wektor kontekstowy
+        $\mathbf{h}_1,\dots,\mathbf{h}_T \in \mathbb{R}^{d}$.
+\end{enumerate}
+
+\begin{intuicja}[Kluczowa obserwacja]
+Atencja działa tylko w~obrębie \emph{jednego wejścia}. Jeśli pytanie i~pasaż podamy
+\textbf{osobno}, ich tokeny nigdy się ,,nie zobaczą''. Jeśli podamy je \textbf{razem}, każdy
+token pytania może w~każdej warstwie porównać się z~każdym tokenem pasażu. To jest cała
+różnica między bi-encoderem a~cross-encoderem.
+\end{intuicja}
+
+Enkoder ma ograniczoną długość wejścia (\kod{max\_seq\_length}, w~labie $256$ tokenów).
+Dłuższy tekst jest \textbf{obcinany} -- jego koniec w~ogóle nie wpływa na wynik. Koszt
+atencji rośnie kwadratowo z~długością, dlatego nie ustawiamy tego limitu ,,na zapas''.
+
+% =====================================================================
+\section{Bi-encoder}
+% =====================================================================
+
+\subsection{Czym jest}
+
+\begin{definicja}{Bi-encoder (dual encoder, embedder)}
+Model, który \textbf{osobno} zamienia zapytanie i~każdy dokument na wektor o~stałej długości
+(\emph{embedding}), a dopasowanie mierzy prostą funkcją podobieństwa tych wektorów
+(zwykle cosinusem). Ten sam enkoder (te same wagi) koduje oba teksty.
+\end{definicja}
+
+\begin{center}
+\begin{tikzpicture}[node distance=6mm and 10mm]
+  % lewa kolumna – zapytanie
+  \node[tekst] (q) {,,zapytanie: Jak długa jest Wisła?''};
+  \node[blok,fill=bi!12,draw=bi,below=of q,minimum width=4.4cm] (encq) {Enkoder Transformer\\\footnotesize ($L$ warstw atencji)};
+  \node[blok,fill=bi!5,draw=bi,below=of encq,minimum width=4.4cm] (poolq) {pooling + normalizacja};
+  \node[blok,fill=white,draw=bi,below=of poolq] (u) {$\mathbf{u}\in\mathbb{R}^{768}$};
+
+  % prawa kolumna – pasaż
+  \node[tekst,right=22mm of q] (p) {,,Wisła: Najdłuższa rzeka Polski\ldots''};
+  \node[blok,fill=bi!12,draw=bi,below=of p,minimum width=4.4cm] (encp) {Enkoder Transformer\\\footnotesize (te same wagi)};
+  \node[blok,fill=bi!5,draw=bi,below=of encp,minimum width=4.4cm] (poolp) {pooling + normalizacja};
+  \node[blok,fill=white,draw=bi,below=of poolp] (v) {$\mathbf{v}\in\mathbb{R}^{768}$};
+
+  \draw[strz] (q) -- (encq);  \draw[strz] (encq) -- (poolq);  \draw[strz] (poolq) -- (u);
+  \draw[strz] (p) -- (encp);  \draw[strz] (encp) -- (poolp);  \draw[strz] (poolp) -- (v);
+
+  \draw[densely dotted,thick,bi] (encq) -- node[above,font=\footnotesize]{wspólne wagi} (encp);
+
+  \node[blok,fill=ok!10,draw=ok,below=12mm of $(u)!0.5!(v)$] (cos)
+       {$\mathrm{sim}(q,p)=\cos(\mathbf{u},\mathbf{v})=\mathbf{u}^{\top}\mathbf{v}$};
+  \draw[strz] (u) |- (cos);  \draw[strz] (v) |- (cos);
+
+  \node[font=\footnotesize\itshape,text=black!60,below=1mm of cos]
+       {jedyny punkt, w którym pytanie i pasaż się ,,spotykają''};
+\end{tikzpicture}
+\end{center}
+
+\subsection{Jak powstaje embedding: pooling i normalizacja}
+
+Enkoder zwraca wektor dla \emph{każdego} tokenu, a my potrzebujemy \emph{jednego} wektora
+dla całego tekstu. Służy do tego \textbf{pooling}:
+\begin{itemize}
+  \item \textbf{mean pooling} -- średnia wektorów wszystkich tokenów:
+        $\mathbf{u} = \frac{1}{T}\sum_{t=1}^{T}\mathbf{h}_t$;
+  \item \textbf{CLS pooling} -- wektor tokenu \kod{[CLS]}: $\mathbf{u}=\mathbf{h}_{\texttt{[CLS]}}$.
+\end{itemize}
+To, którą metodę stosuje dany model, jest zapisane w~jego konfiguracji. Biblioteka
+\kod{sentence-}\allowbreak\kod{transformers} odczytuje ją i~stosuje automatycznie.
+
+Następnie wektor jest \textbf{normalizowany} do długości $1$:
+$\hat{\mathbf{u}} = \mathbf{u}/\lVert\mathbf{u}\rVert$. Wtedy
+\[
+\cos(\mathbf{u},\mathbf{v}) \;=\; \frac{\mathbf{u}^{\top}\mathbf{v}}{\lVert\mathbf{u}\rVert\,\lVert\mathbf{v}\rVert}
+\;=\; \hat{\mathbf{u}}^{\top}\hat{\mathbf{v}},
+\]
+czyli cosinus to zwykły iloczyn skalarny -- najtańsza możliwa operacja na GPU.
+W~labie robi to \kod{normalize\_embeddings=True}.
+
+\subsection{Funkcja w~systemie: szybkie wyszukiwanie w~dużym korpusie}
+
+Najważniejsza własność bi-encodera: \textbf{embedding pasażu nie zależy od zapytania}.
+Wynika z~tego podział pracy na dwa etapy:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{p{3.2cm}X}
+\toprule
+\textbf{Etap} & \textbf{Co się dzieje} \\
+\midrule
+\textbf{Offline} (raz) & Kodujemy wszystkie $N$ pasaży $\to$ macierz
+  $\mathbf{E}\in\mathbb{R}^{N\times d}$. To jest \textbf{indeks}. Dla
+  $N=100\,000$, $d=768$ w~fp16: $100\,000\cdot768\cdot2\,\mathrm{B}\approx 154$\,MB.
+  Trwa minuty (w~labie ok.\ 5--15 min na T4) i~zapisujemy wynik na dysk. \\
+\textbf{Online} (każde pytanie) & Kodujemy tylko pytanie: \emph{jedno} przejście przez sieć
+  $\to \hat{\mathbf{u}}$. Wyniki dla wszystkich pasaży naraz: $\mathbf{s}=\mathbf{E}\,\hat{\mathbf{u}}$
+  (jedno mnożenie macierzy przez wektor), potem \kod{torch.topk}. Trwa milisekundy. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{intuicja}[Bi-encoder jako ,,mapa znaczeń'']
+Można sobie wyobrazić, że model rozmieszcza wszystkie teksty jako punkty w~przestrzeni
+768-wymiarowej tak, żeby teksty o~podobnym znaczeniu leżały blisko siebie. Wyszukiwanie
+to wtedy znalezienie punktów najbliższych punktowi-pytaniu (\emph{nearest neighbours}).
+Przy milionach dokumentów stosuje się indeksy przybliżone (np.\ FAISS), w~labie przy
+100 tys.\ pasaży wystarczy dokładne mnożenie macierzy.
+\end{intuicja}
+
+\subsection{Jak bi-encoder się uczy: uczenie kontrastowe}
+
+Model nie ,,wie'' z~natury, że pytanie i~odpowiedź mają być blisko. Uczy się tego na parach
+$(q, p^{+})$ -- pytanie i~trafny pasaż. W~jednym batchu mamy $B$ takich par; dla pytania $q_i$
+jego pasaż $p_i^{+}$ jest pozytywny, a~pasaże pozostałych pytań z~batcha służą jako
+\textbf{negatywy} (\emph{in-batch negatives}). Funkcja straty (InfoNCE / Multiple Negatives
+Ranking Loss):
+\[
+\mathcal{L}_i \;=\; -\log
+\frac{\exp\!\big(\mathrm{sim}(q_i,p_i^{+})/\tau\big)}
+     {\sum_{j=1}^{B}\exp\!\big(\mathrm{sim}(q_i,p_j)/\tau\big)},
+\]
+gdzie $\tau$ to temperatura. To jest zwykła entropia krzyżowa: ,,spośród $B$ pasaży wskaż
+właściwy''. Efekt: trafne pary są przyciągane, nietrafne odpychane. Często dodaje się też
+\emph{trudne negatywy} (\emph{hard negatives}) -- pasaże podobne leksykalnie, ale
+nieodpowiadające na pytanie -- żeby model uczył się subtelnych różnic.
+
+\subsection{Wyszukiwanie asymetryczne i prefiks zapytania}
+
+Pytanie (krótkie, forma pytająca) i~pasaż (długi, forma oznajmująca) to teksty różnego
+rodzaju. Modele \kod{mmlw-retrieval-*} zostały wytrenowane tak, że \textbf{przed zapytaniem}
+dopisuje się prefiks \kod{"zapytanie: "}, a~pasaże koduje się bez prefiksu. Prefiks mówi
+modelowi, w~jakiej ,,roli'' jest dany tekst.
+
+\begin{uwaga}[Prefiks -- częsty błąd]
+\begin{itemize}
+  \item Brak prefiksu przy zapytaniu wyraźnie obniża jakość wyszukiwania.
+  \item Prefiks \emph{nie} dotyczy pasaży ani cross-encodera.
+  \item W~labie prefiks dodaje gotowa funkcja \kod{embed\_query} (stała \kod{QUERY\_PREFIX}).
+\end{itemize}
+\end{uwaga}
+
+\subsection{Przykład kodu}
+
+\begin{lstlisting}
+from sentence_transformers import SentenceTransformer
+
+embedder = SentenceTransformer("sdadas/mmlw-retrieval-roberta-base", device="cuda",
+                               model_kwargs={"dtype": torch.float16})  # fp16 na GPU
+embedder.max_seq_length = 256           # dłuższe pasaże są obcinane
+
+# OFFLINE: indeks pasaży (bez prefiksu), wektory o długości 1
+E = embedder.encode(passages, batch_size=128, convert_to_tensor=True,
+                    normalize_embeddings=True)          # kształt (N, 768)
+
+# ONLINE: pytanie z prefiksem
+u = embedder.encode("zapytanie: Jak długa jest Wisła?", convert_to_tensor=True,
+                    normalize_embeddings=True)          # kształt (768,)
+scores = E @ u                                          # cosinus z każdym pasażem
+top = torch.topk(scores, k=50)                          # 50 najlepszych kandydatów
+\end{lstlisting}
+
+Metoda \kod{embedder.similarity(a, b)} używa funkcji podobieństwa zapisanej w~konfiguracji
+modelu. Jej nazwę można sprawdzić w~atrybucie \kod{similarity\_fn\_name}. Dla modeli mmlw
+jest to cosinus, ale nie należy zakładać tego z~góry dla każdego modelu.
+
+\subsection{Mocne i słabe strony}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{XX}
+\toprule
+\textbf{\color{ok}Zalety} & \textbf{\color{cr}Wady} \\
+\midrule
+rozumie znaczenie, synonimy, parafrazy, odporny na fleksję &
+\textbf{wąskie gardło}: cały pasaż ,,ściśnięty'' do jednego wektora -- giną szczegóły \\
+indeks liczony raz, zapytanie w~milisekundach &
+słabszy przy dokładnych nazwach, liczbach, rzadkich terminach \\
+skaluje się do milionów dokumentów &
+zmiana modelu $\Rightarrow$ trzeba przeliczyć cały indeks \\
+& pytanie i~pasaż nie widzą się nawzajem -- brak precyzyjnego porównania \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% =====================================================================
+\section{Cross-encoder}
+% =====================================================================
+
+\subsection{Czym jest}
+
+\begin{definicja}{Cross-encoder}
+Model, który dostaje \textbf{parę} (zapytanie, dokument) \textbf{jako jedno wejście}
+i~zwraca \textbf{jedną liczbę} -- ocenę, jak bardzo dokument odpowiada na zapytanie.
+Nie tworzy embeddingów, które można by zapisać -- każdą parę ocenia od nowa.
+\end{definicja}
+
+\begin{center}
+\begin{tikzpicture}[node distance=6mm]
+  \node[tekst,minimum width=11cm] (in)
+    {\kod{[CLS]}\; Jak długa jest Wisła? \;\kod{[SEP]}\; Wisła: Najdłuższa rzeka Polski\ldots \;\kod{[SEP]}};
+  \node[blok,fill=cr!12,draw=cr,below=of in,minimum width=11cm,minimum height=14mm] (enc)
+    {Enkoder Transformer -- $L$ warstw\\
+     \footnotesize każdy token pytania widzi każdy token pasażu (pełna atencja krzyżowa) w~\emph{każdej} warstwie};
+  \node[blok,fill=cr!5,draw=cr,below=of enc,minimum width=5cm] (head)
+    {głowica klasyfikacyjna: $\mathbf{h}_{\texttt{[CLS]}} \to$ liczba};
+  \node[blok,fill=ok!10,draw=ok,below=of head] (s) {$s(q,p)\in\mathbb{R}$ \quad (opcjonalnie $\sigma(s)\in(0,1)$)};
+  \draw[strz] (in) -- (enc); \draw[strz] (enc) -- (head); \draw[strz] (head) -- (s);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Na czym polega: pełna interakcja}
+
+Ponieważ pytanie i~pasaż są w~jednej sekwencji, mechanizm atencji pozwala w~każdej warstwie
+porównywać konkretne słowa ze sobą: ,,długa'' z~,,km'', ,,Wisła'' z~,,Wisła'', ,,ile
+mieszkańców'' z~liczbą w~tekście. Model może więc sprawdzić, czy pasaż \emph{odpowiada}
+na pytanie, a~nie tylko czy jest \emph{o~tym samym temacie}. To dlatego cross-encoder jest
+wyraźnie dokładniejszy od bi-encodera.
+
+\begin{intuicja}[Porównanie obrazowe]
+\textbf{Bi-encoder} to bibliotekarz, który zna tylko krótkie streszczenia wszystkich książek
+i~szybko wskazuje kilkadziesiąt pasujących tematycznie.
+\textbf{Cross-encoder} to ekspert, który bierze każdą z~tych kilkudziesięciu książek,
+czyta ją razem z~Twoim pytaniem i~ocenia, czy naprawdę zawiera odpowiedź. Dokładny, ale
+nie da się mu dać całej biblioteki.
+\end{intuicja}
+
+\subsection{Funkcja w~systemie: re-ranking}
+
+Koszt: dla każdego pytania i~\emph{każdego} ocenianego pasażu potrzebne jest osobne
+przejście przez całą sieć, bo wynik zależy od pary. Nic nie da się policzyć z~góry.
+
+\begin{zapamietaj}{Dlaczego indeks buduje tylko bi-encoder?}
+\textbf{\color{bi}Embedding pasażu z~bi-encodera nie zależy od pytania}, więc można go policzyć
+wcześniej i~zapisać w~indeksie.
+\textbf{\color{cr}Wynik cross-encodera zawsze dotyczy konkretnej pary pytanie--pasaż}, więc bez
+znanego pytania nie ma czego liczyć.
+\end{zapamietaj}
+\medskip
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & \textbf{bi-encoder} & \textbf{cross-encoder} \\
+\midrule
+przejścia przez sieć na 1 pytanie (korpus $N$) & $1$ (+ mnożenie $\mathbf{E}\hat{\mathbf{u}}$) & $N$ \\
+dla $N = 100\,000$ & milisekundy & rzędu minut \\
+dla $50$ kandydatów & -- & dziesiątki milisekund \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Stąd standardowy schemat \textbf{retrieve $\to$ rerank}: tanie metody (BM25, bi-encoder)
+zawężają korpus do kilkudziesięciu kandydatów, a~cross-encoder tylko ich
+\textbf{przesortowuje} (\emph{re-ranking}). Cross-encoder nie może znaleźć pasażu, którego
+nie ma wśród kandydatów -- może jedynie poprawić kolejność.
+
+\subsection{Jak cross-encoder się uczy}
+
+\begin{itemize}
+  \item \textbf{Punktowo (pointwise)} -- klasyfikacja binarna ,,pasuje / nie pasuje'' ze
+        stratą BCE. Wtedy po sigmoidzie $\sigma(s)$ wynik można czytać jak
+        prawdopodobieństwo trafności. Tak trenowane są np.\ modele
+        \kod{cross-encoder/ms-marco-*}.
+  \item \textbf{Parami (pairwise), np.\ RankNet} -- model widzi dwa pasaże $p_i$, $p_j$
+        dla tego samego pytania i~uczy się, który powinien być wyżej:
+        \[
+        P(p_i \succ p_j) = \sigma\big(s_i - s_j\big), \qquad
+        \mathcal{L} = -\,y\log P(p_i \succ p_j) - (1-y)\log\big(1-P(p_i \succ p_j)\big).
+        \]
+        Liczy się tylko \emph{różnica} wyników, więc sama skala $s$ nie ma znaczenia --
+        ważna jest wyłącznie kolejność.
+\end{itemize}
+
+\begin{wlab}
+Re-ranker w~labie to \kod{sdadas/polish-reranker-base-ranknet} -- trenowany funkcją RankNet.
+Dlatego w~przykładzie używa się \kod{activation\_fn=torch.nn.Identity()} (surowy wynik,
+bez sigmoidu): wynik może być dowolną liczbą rzeczywistą, a~interesuje nas tylko sortowanie.
+Do cross-encodera podajemy pary \kod{(pytanie, pasaż)} \textbf{bez} prefiksu
+\kod{"zapytanie: "}.
+\end{wlab}
+
+\subsection{Przykład kodu}
+
+\begin{lstlisting}
+from sentence_transformers import CrossEncoder
+
+reranker = CrossEncoder("sdadas/polish-reranker-base-ranknet", device="cuda",
+                        activation_fn=torch.nn.Identity())   # surowy wynik rankingowy
+
+query = "Jak długa jest Wisła?"                 # BEZ prefiksu "zapytanie: "
+pairs = [(query, p) for p in candidates]          # np. 50 kandydatów z hybrydy
+scores = reranker.predict(pairs)                  # jedna liczba na parę
+order = np.argsort(-scores)                       # od najlepszego
+reranked = [candidates[i] for i in order]
+\end{lstlisting}
+
+\subsection{Najważniejsza różnica na przykładzie}
+
+\begin{definicja}{Różnica w jednym zdaniu}
+\textbf{Bi-encoder} osobno zamienia zapytanie i~dokument na wektory i~porównuje je cosinusem,
+a~\textbf{cross-encoder} (np.\ \kod{CrossEncoder("cross-encoder/ms-marco-MiniLM-L6-v2")})
+dostaje parę zapytanie--dokument razem i~zwraca dla niej jeden wskaźnik dopasowania: po
+sigmoidzie można go czytać jak prawdopodobieństwo, a~w~modelach rankingowych
+(\kod{*-ranknet}) to zwykły wynik, w~którym liczy się tylko kolejność.
+\end{definicja}
+
+\paragraph{Dane przykładu} (z notatnika):
+\begin{itemize}
+  \item \textbf{Pytanie:} ,,How many people live in Berlin?''
+  \item \textbf{Pasaż A:} ,,Berlin had a population of 3,520,031 registered inhabitants\ldots''
+  \item \textbf{Pasaż B:} ,,Berlin is well known for its museums.''
+\end{itemize}
+
+\subsubsection*{\color{bi}Bi-encoder: każdy tekst osobno, potem porównanie wektorów}
+
+\begin{lstlisting}
+from sentence_transformers import SentenceTransformer
+
+embedder = SentenceTransformer("multi-qa-MiniLM-L6-cos-v1")
+
+# każdy tekst kodowany osobno - A i B nie "widzą" pytania
+q = embedder.encode("How many people live in Berlin?")          # wektor pytania
+A = embedder.encode("Berlin had a population of 3,520,031 ...")  # wektor A
+B = embedder.encode("Berlin is well known for its museums.")     # wektor B
+
+embedder.similarity(q, [A, B])   # cosinus pytanie-A i pytanie-B
+\end{lstlisting}
+
+\begin{enumerate}
+  \item Każdy tekst zamienia się w~wektor \textbf{niezależnie od pozostałych}. Wektory A~i~B
+        można policzyć wcześniej, zanim ktokolwiek zada pytanie, i~zapisać w~indeksie.
+  \item Potem liczymy cosinus między wektorem pytania a~każdym pasażem.
+  \item Oba pasaże są ,,o~Berlinie'', więc ich wektory leżą blisko wektora pytania i~\textbf{oba
+        cosinusy wyjdą wysokie i~podobne}. A~powinien wygrać, ale przewaga jest niewielka.
+        Model nie sprawdzał, czy pasaż \emph{odpowiada} na pytanie, tylko czy jest
+        \emph{o~tym samym}.
+\end{enumerate}
+
+\subsubsection*{\color{cr}Cross-encoder: pytanie i~pasaż czytane razem}
+
+\begin{lstlisting}
+from sentence_transformers import CrossEncoder
+import torch
+
+model = CrossEncoder("cross-encoder/ms-marco-MiniLM-L6-v2",
+                     activation_fn=torch.nn.Sigmoid())   # wynik w (0, 1)
+
+model.predict([
+    # para z A
+    ("How many people live in Berlin?", "Berlin had a population of 3,520,031 ..."),
+    # para z B
+    ("How many people live in Berlin?", "Berlin is well known for its museums."),
+])
+\end{lstlisting}
+
+\begin{enumerate}
+  \item Model dostaje \textbf{parę} jako jedno wejście:
+        \kod{[CLS] pytanie [SEP] pasaż [SEP]}. Atencja może bezpośrednio połączyć
+        ,,how many people'' z~,,population of 3,520,031''.
+  \item Dla każdej pary zwraca \textbf{jedną liczbę}, czyli wskaźnik dopasowania.
+  \item Dzięki sigmoidowi można ją czytać jak prawdopodobieństwo. Para z~A dostanie wynik
+        \textbf{bliski 1} (pasaż zawiera odpowiedź), a~para z~B \textbf{bliski 0} (temat ten
+        sam, ale odpowiedzi brak). Różnica jest wyraźna.
+\end{enumerate}
+
+\subsubsection*{\color{cr}Ten sam przykład z~re-rankerem z~labu (\kod{*-ranknet})}
+
+\begin{lstlisting}
+# Identity = surowy wynik, bez sigmoidu
+reranker = CrossEncoder("sdadas/polish-reranker-base-ranknet",
+                        activation_fn=torch.nn.Identity())
+\end{lstlisting}
+
+Tu wyniki mogą wyjść np.\ \textbf{A $= 4{,}2$ i~B $= -1{,}7$}. To nie są prawdopodobieństwa,
+a~liczby same w~sobie nic nie znaczą. Ważne jest tylko to, że \textbf{A $>$ B}, więc A~trafia
+wyżej w~rankingu.
+
+{\small\itshape (Liczby powyżej są poglądowe; prawdziwe wartości zobaczysz po uruchomieniu
+komórek w~notatniku.)}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{l>{\centering\arraybackslash}X>{\centering\arraybackslash}X>{\centering\arraybackslash}X}
+\toprule
+ & \textbf{\color{bi}bi-encoder} & \textbf{\color{cr}cross-encoder\newline + sigmoid} & \textbf{\color{cr}cross-encoder\newline ranknet} \\
+\midrule
+pytanie--A & wysoki cosinus & bliski 1 & np.\ $4{,}2$ \\
+pytanie--B & też wysoki cosinus & bliski 0 & np.\ $-1{,}7$ \\
+co mierzy & ,,czy o~tym samym?'' & ,,czy odpowiada?'' (jak prawdopodobieństwo) & ,,czy odpowiada?'' (liczy się tylko kolejność) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{intuicja}[Wniosek]
+Bi-encoder sprawdza, czy teksty są \emph{o~tym samym}, i~robi to szybko, bo wektory pasaży
+są gotowe wcześniej. Cross-encoder sprawdza, czy pasaż \emph{odpowiada} na pytanie, i~robi
+to dokładnie, ale każdą parę musi przeczytać od nowa. Dlatego w~labie bi-encoder wybiera
+ok.\ 50 kandydatów, a~cross-encoder ustala ich ostateczną kolejność.
+\end{intuicja}
+
+\subsection{Bi-encoder a~cross-encoder -- zestawienie}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{p{3.4cm}>{\columncolor{bi!6}}X>{\columncolor{cr!6}}X}
+\toprule
+ & \textbf{\color{bi}Bi-encoder} & \textbf{\color{cr}Cross-encoder} \\
+\midrule
+Wejście & pytanie i~pasaż \textbf{osobno} & para \textbf{razem} w~jednej sekwencji \\
+Wyjście & wektor (embedding) dla każdego tekstu & jedna liczba dla pary \\
+Interakcja pytanie--pasaż & tylko na końcu (iloczyn skalarny) & w~każdej warstwie (atencja) \\
+Czy można liczyć z~góry? & tak -- indeks embeddingów & nie \\
+Koszt na pytanie & 1 przejście + mnożenie macierzy & $N$ przejść \\
+Dokładność & dobra & najwyższa \\
+Rola w~systemie & \textbf{retrieval} -- wybór kandydatów z~całego korpusu & \textbf{re-ranking} -- sortowanie kilkudziesięciu kandydatów \\
+Uczenie & kontrastowe (InfoNCE, in-batch negatives) & BCE (pointwise) lub RankNet (pairwise) \\
+Model w~labie & \kod{sdadas/}\newline\kod{mmlw-retrieval-roberta-base} & \kod{sdadas/}\newline\kod{polish-reranker-base-ranknet} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Rozwiązanie pośrednie (dla ciekawych).} Modele typu \emph{late interaction}
+(np.\ ColBERT) zapisują wektor dla \emph{każdego tokenu} pasażu i~porównują je z~wektorami
+tokenów pytania. Dają część dokładności cross-encodera przy możliwości liczenia indeksu
+z~góry, kosztem dużo większej pamięci. W~labie z~nich nie korzystamy.
+
+% =====================================================================
+\section{Wyszukiwanie hybrydowe i~fuzja RRF}
+% =====================================================================
+
+BM25 i~bi-encoder mylą się w~\emph{różnych} sytuacjach (BM25 -- przy parafrazach,
+bi-encoder -- przy nazwach i~liczbach), więc warto połączyć ich wyniki. Problem: wyniki
+są w~\textbf{różnych skalach}. BM25 jest nieograniczony i~zależy od zapytania (raz max $25$,
+raz $8$), cosinus leży w~$[-1,1]$. Suma bez normalizacji byłaby zdominowana przez BM25.
+
+\begin{definicja}{Reciprocal Rank Fusion (RRF)}
+Ignorujemy wartości wyników i~bierzemy pod uwagę tylko \textbf{pozycje} dokumentu
+w~każdej liście:
+\[
+\mathrm{RRF}(d) \;=\; \sum_{\text{listy } r\,:\, d\in r} \frac{1}{k + \mathrm{rank}_r(d)},
+\qquad k = 60,\quad \mathrm{rank}\ \text{liczony od } 1.
+\]
+\end{definicja}
+
+\begin{zapamietaj}{RRF w pigułce}
+\textbf{RRF (Reciprocal Rank Fusion)} to sposób na połączenie kilku rankingów w~jeden,
+gdy wyniki każdego z~nich są w~innej skali.
+
+\smallskip
+\textbf{Na czym polega:}
+\begin{itemize}[leftmargin=14pt]
+  \item Zamiast wyników (np.\ BM25 $= 12{,}4$, cosinus $= 0{,}82$) bierze tylko
+        \textbf{miejsce} pasażu w~każdej liście.
+  \item Za każde miejsce pasaż dostaje punkty $\frac{1}{60 + \text{miejsce}}$:
+        za 1.\ miejsce $1/61$, za 2.\ miejsce $1/62$ itd.
+  \item Punkty z~wszystkich list się \textbf{sumuje} i~według tej sumy sortuje.
+\end{itemize}
+
+\textbf{Efekt:}
+\begin{itemize}[leftmargin=14pt]
+  \item Pasaż wysoko w~\textbf{obu} listach wygrywa, bo zbiera punkty dwa razy.
+  \item Pasaż obecny tylko w~\textbf{jednej} liście też ma szansę, choć mniejszą.
+  \item Stała \textbf{60} spłaszcza różnice między pierwszymi miejscami, żeby jedna lista
+        nie zdominowała wyniku.
+\end{itemize}
+
+\textbf{Po co nam to:} \textcolor{bm}{\textbf{BM25}} i~\textcolor{bi}{\textbf{bi-encoder}}
+znajdują trafne pasaże w~różnych sytuacjach: BM25 przy nazwach i~liczbach, bi-encoder przy
+parafrazach. RRF pozwala połączyć ich mocne strony bez przeliczania skal.
+\end{zapamietaj}
+\medskip
+
+\textbf{Przykład.} BM25 zwraca $[A, B, C]$, bi-encoder $[C, A, D]$:
+\begin{center}
+\begin{tabular}{cccc}
+\toprule
+dokument & z BM25 & z bi-encodera & RRF \\
+\midrule
+$A$ & $1/61$ & $1/62$ & $0{,}03252$ \\
+$C$ & $1/63$ & $1/61$ & $0{,}03227$ \\
+$B$ & $1/62$ & -- & $0{,}01613$ \\
+$D$ & -- & $1/63$ & $0{,}01587$ \\
+\bottomrule
+\end{tabular}
+\qquad$\Rightarrow$\qquad kolejność: $A, C, B, D$
+\end{center}
+Dokumenty obecne w~obu listach wygrywają. Stała $k=60$ spłaszcza różnice między
+czołowymi pozycjami, żeby jedna lista nie dominowała.
+
+\subsection*{Pełny potok z~labu (funkcja \kod{search})}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.92,transform shape,lab/.style={font=\scriptsize\ttfamily,text=black!55}]
+  \node[tekst] (q) at (0,0) {pytanie};
+  \node[blok,fill=bm!15,draw=bm,minimum width=3cm] (bm25) at (3.3,1.2) {BM25\\\footnotesize top 50};
+  \node[blok,fill=bi!12,draw=bi,minimum width=3cm] (dense) at (3.3,-1.2) {bi-encoder\\\footnotesize top 50};
+  \node[blok,fill=fu!12,draw=fu,minimum width=2.6cm] (rrf) at (7.6,0) {RRF\\\footnotesize $\le$100 kandydatów};
+  \node[blok,fill=cr!12,draw=cr,minimum width=2.8cm] (ce) at (11.3,0) {cross-encoder\\\footnotesize re-ranking};
+  \node[blok,fill=ok!12,draw=ok] (out) at (14.3,0) {top 10};
+  \draw[strz] (q.north) |- (bm25.west);
+  \draw[strz] (q.south) |- (dense.west);
+  \draw[strz] (bm25.east) -| (rrf.north);
+  \draw[strz] (dense.east) -| (rrf.south);
+  \draw[strz] (rrf) -- (ce);
+  \draw[strz] (ce) -- (out);
+  \node[lab,above=1mm of bm25] {method=\textquotedbl{}bm25\textquotedbl{}};
+  \node[lab,below=1mm of dense] {method=\textquotedbl{}dense\textquotedbl{}};
+  \node[lab,above=7mm of rrf] {\textquotedbl{}hybrid\textquotedbl{}};
+  \node[lab,above=1mm of ce] {\textquotedbl{}rerank\textquotedbl{}};
+\end{tikzpicture}
+\end{center}
+
+Parametr \kod{method} funkcji \kod{search} pozwala zatrzymać potok na dowolnym etapie
+i~ocenić każdy z~nich osobno.
+
+% =====================================================================
+\section{Przygotowanie korpusu: pasaże}\label{sec:pasaze}
+% =====================================================================
+
+Korpus to polska Wikipedia (\kod{chrisociepa/wikipedia-pl-20230401}, stan na kwiecień 2023,
+1{,}56 mln artykułów). Cała nie zmieści się w~pamięci Colaba, a~jej zakodowanie trwałoby
+godziny, więc bierzemy początek strumienia (\kod{streaming=True}, \kod{itertools.islice})
+i~budujemy \textbf{maksymalnie 100 tys.\ pasaży}.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{p{3.5cm}X}
+\toprule
+\textbf{Decyzja} & \textbf{Uzasadnienie} \\
+\midrule
+pasaż $\approx 120$ słów & polskie słowo $\approx 1{,}5$ tokenu $\Rightarrow$
+  $120\cdot1{,}5 = 180$ tokenów + tytuł + tokeny specjalne $< 256$ (\kod{max\_seq\_length}).
+  Przy 150 słowach ok.\ 1/5 pasaży byłaby obcinana. \\
+zakładka 25 słów & informacja leżąca na granicy dwóch pasaży nie zostanie rozcięta \\
+tytuł na początku & ,,Liczy 1,8 mln mieszkańców\ldots'' bez tytułu nie mówi, o~jakie
+  miasto chodzi; \kod{f"\{title\}: \{chunk\}"} \\
+pomijanie krótkich ($<20$ słów) & resztki bez treści zaśmiecałyby wyniki \\
+usuwanie duplikatów & \kod{list(dict.fromkeys(passages))} -- zachowuje kolejność \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Kolejne pasaże zaczynają się co $120 - 25 = 95$ słów (krok okna):
+\[
+\text{pasaż}_j = \text{słowa}\big[\,95j \;:\; 95j + 120\,\big],\quad j = 0, 1, 2, \dots
+\]
+
+\begin{uwaga}[Ograniczenia korpusu]
+Indeks zawiera tylko część Wikipedii, więc artykułu z~odpowiedzią może w~nim nie być --
+wtedy nawet idealna wyszukiwarka zwróci tylko pasaże ,,najbliższe'' pytaniu. Dane są
+z~2023 roku (np.\ liczba mieszkańców może być nieaktualna). Pytania \emph{listowe}
+(,,Wymień pięciu noblistów'') są trudne, bo odpowiedź jest rozproszona po wielu artykułach.
+\end{uwaga}
+
+% =====================================================================
+\section{Ewaluacja wyszukiwarki}
+% =====================================================================
+
+\subsection{Zbiór z~oznaczeniami (qrels)}
+
+Do porównania metod potrzebujemy wiedzieć, które pasaże są trafne dla każdego pytania.
+Taka tabela to \textbf{qrels} (\emph{query relevance judgments}). Lab używa podzbioru
+\textbf{allegro-faq} z~PolEval 2022 (Passage Retrieval): 921 pasaży, 900 pytań,
+961 par pytanie--trafny pasaż. W~kodzie: \kod{qrels[qid] = \{pid: trafność\}}.
+
+\subsection{Metryki}
+
+Niech $\mathrm{ranked}$ będzie listą zwróconą przez wyszukiwarkę, $R$ -- zbiorem trafnych
+pasaży, a~$\mathrm{rel}_i$ -- trafnością pasażu na pozycji $i$ (pozycje od $1$).
+
+\begin{definicja}{Recall@k -- czy trafne pasaże w~ogóle są w~top-$k$?}
+\[
+\mathrm{Recall@}k = \frac{|\,\mathrm{ranked}[1..k] \cap R\,|}{|R|}
+\]
+\end{definicja}
+
+\begin{definicja}{MRR@k -- jak wysoko jest pierwszy trafny?}
+\[
+\mathrm{RR@}k = \begin{cases} \dfrac{1}{\mathrm{rank}_{\text{pierwszego trafnego}}} & \text{jeśli jest w top-}k\\[4pt] 0 & \text{w przeciwnym razie}\end{cases}
+\]
+\[
+\mathrm{MRR@}k = \frac{1}{|Q|}\sum_{q\in Q}\mathrm{RR@}k(q) \qquad (\text{średnia po wszystkich pytaniach } Q)
+\]
+\end{definicja}
+
+\begin{definicja}{nDCG@k -- jak dobra jest cała kolejność?}
+\[
+\mathrm{DCG@}k = \sum_{i=1}^{k}\frac{\mathrm{rel}_i}{\log_2(i+1)},\qquad
+\mathrm{nDCG@}k = \frac{\mathrm{DCG@}k}{\mathrm{IDCG@}k},
+\]
+gdzie IDCG to DCG \emph{idealnego} rankingu ułożonego z~qrels (wszystkie trafne na górze).
+\end{definicja}
+
+\textbf{Przykład.} $\mathrm{ranked} = [x, a, y, b]$, $R=\{a, b\}$ (trafność 1), $k=3$:
+\begin{itemize}
+  \item Recall@3 $= |\{a\}|/|\{a,b\}| = 0{,}5$ ($b$ jest na 4. miejscu, poza top-3);
+  \item RR@3 $= 1/2 = 0{,}5$ (pierwszy trafny na pozycji 2);
+  \item DCG@3 $= \frac{1}{\log_2 3} \approx 0{,}631$;\;
+        IDCG@3 $= \frac{1}{\log_2 2} + \frac{1}{\log_2 3} \approx 1{,}631$;\;
+        nDCG@3 $\approx 0{,}387$.
+\end{itemize}
+
+\begin{intuicja}[Która metryka co mówi w~kontekście RAG]
+\textbf{Recall} -- czy generator w~ogóle dostanie potrzebną informację.
+\textbf{MRR} i~\textbf{nDCG} -- czy będzie ona wysoko; LLM dostaje zwykle tylko kilka
+pierwszych pasaży i~lepiej wykorzystuje to, co jest na początku kontekstu. Re-ranking
+zwykle nie zmienia mocno Recall@10 (te same kandydaty), ale poprawia MRR i~nDCG.
+\end{intuicja}
+
+\begin{uwaga}[Typowe błędy (sprawdzane asertami w~notatniku)]
+\begin{itemize}
+  \item pozycje liczone od $0$ w~MRR $\Rightarrow$ dzielenie przez zero;
+  \item $\log_2(i)$ zamiast $\log_2(i+1)$ w~DCG $\Rightarrow$ $\log_2 1 = 0$ na pierwszej pozycji;
+  \item IDCG liczone ze zwróconych pasaży zamiast z~qrels;
+  \item średnia tylko po pytaniach, dla których coś znaleziono (pytanie bez trafienia to $0$).
+\end{itemize}
+\end{uwaga}
+
+% =====================================================================
+\section{Konfiguracja labu i~mapa zadań}
+% =====================================================================
+
+\begin{center}
+\begin{tabularx}{\textwidth}{p{3.6cm}X}
+\toprule
+\textbf{Element} & \textbf{Wartość / uwagi} \\
+\midrule
+bi-encoder & \kod{sdadas/mmlw-retrieval-roberta-base} (124 mln parametrów), fp16,
+  \kod{max\_seq\_length = 256}, prefiks \kod{"zapytanie: "} \\
+cross-encoder & \kod{sdadas/polish-reranker-base-ranknet}, \kod{activation\_fn=Identity} \\
+BM25 & \kod{rank\_bm25.BM25Okapi} + własny tokenizer \\
+środowisko & Colab, GPU T4 (na CPU działa, ale enkodowanie 100 tys.\ pasaży trwa bardzo długo) \\
+\kod{FAST\_MODE} & tryb testowy: małe angielskie modele zastępcze, korpus allegro-faq zamiast Wikipedii \\
+indeks & \kod{save\_index} / \kod{load\_index} -- warto zapisać na Google Drive (przyda się w~labie 5) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{cp{4.2cm}X}
+\toprule
+\textbf{\#} & \textbf{Zadanie} & \textbf{Co trzeba napisać} \\
+\midrule
+1 & Preprocessing & \kod{chunk\_article} (okno 120 słów, krok 95, tytuł, min.\ 20 słów),
+  \kod{build\_passages} (deduplikacja, limit pasaży) \\
+2 & Komponenty & załadowanie bi-encodera i~cross-encodera, \kod{bm25\_tokenizer}
+  (małe litery, \kod{\textbackslash w+}, stop-words) \\
+3 & Wyszukiwanie & \kod{rrf\_fuse} i~\kod{search} z~trybami
+  \kod{bm25} / \kod{dense} / \kod{hybrid} / \kod{rerank} \\
+4 & Ewaluacja & BM25 ze stemmingiem/lematyzacją, tabela Recall@10, MRR@10, nDCG@10,
+  czas na zapytanie, wnioski \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\vfill
+\begin{tcolorbox}[colback=akcent!5,colframe=akcent,title=\textbf{Podsumowanie w~trzech zdaniach}]
+BM25 szybko znajduje pasaże z~tymi samymi słowami, bi-encoder szybko znajduje pasaże
+o~podobnym znaczeniu dzięki embeddingom liczonym z~góry, a~RRF łączy obie listy bez
+problemu różnych skal. Cross-encoder czyta pytanie razem z~każdym kandydatem i~najdokładniej
+ustala kolejność, ale jest zbyt wolny, żeby przeszukać cały korpus. Jakość mierzymy na
+zbiorze z~qrels: Recall mówi, \emph{czy} znaleźliśmy, MRR i~nDCG -- \emph{jak wysoko}.
+\end{tcolorbox}
+
+% #####################################################################
+\newpage
+\part{Realizacja zadań}
+% #####################################################################
+
+Notatnik uruchamiany lokalnie (VS Code, GPU z~CUDA, modele w~fp16). Wszystkie liczby
+w~tej części pochodzą z~faktycznych przebiegów notatnika.
+
+\begin{center}
+\begin{tikzpicture}[node distance=4mm and 7mm]
+  \node[blok,fill=bm!12,draw=bm,minimum width=2.9cm] (z1) {\textbf{Zad.\ 1}\\\footnotesize artykuły $\to$ pasaże};
+  \node[blok,fill=bi!12,draw=bi,minimum width=2.9cm,right=of z1] (z2) {\textbf{Zad.\ 2}\\\footnotesize modele + tokenizer\\\footnotesize $\to$ indeks};
+  \node[blok,fill=fu!12,draw=fu,minimum width=2.9cm,right=of z2] (z3) {\textbf{Zad.\ 3}\\\footnotesize wyszukiwarka\\\footnotesize \kod{search}};
+  \node[blok,fill=ok!12,draw=ok,minimum width=2.9cm,right=of z3] (z4) {\textbf{Zad.\ 4}\\\footnotesize ewaluacja\\\footnotesize i~wnioski};
+  \draw[strz] (z1) -- (z2); \draw[strz] (z2) -- (z3); \draw[strz] (z3) -- (z4);
+\end{tikzpicture}
+\end{center}
+
+% =====================================================================
+\section{Zadanie 1 -- preprocessing: od artykułów do pasaży}
+% =====================================================================
+
+\subsection{Cel}
+Zamienić artykuły polskiej Wikipedii na listę maksymalnie 100 tys.\ \textbf{pasaży}, czyli
+krótkich, unikalnych fragmentów tekstu z~tytułem, które później zaindeksujemy.
+
+\subsection{Pojęcia}
+\begin{center}
+\begin{tabularx}{\textwidth}{p{3.3cm}X}
+\toprule
+\textbf{Pojęcie} & \textbf{Zwięzła definicja} \\
+\midrule
+pasaż & fragment artykułu ($\approx$120 słów) z~tytułem na początku; jednostka, którą
+  wyszukiwarka indeksuje i~zwraca \\
+chunking & dzielenie długiego tekstu na krótsze kawałki (pasaże) \\
+okno przesuwne & wycinanie kolejnych kawałków o~stałej długości, przesuwając się o~stały krok \\
+zakładka (\emph{overlap}) & część wspólna sąsiednich pasaży (25 słów); chroni zdania
+  przecięte na granicy \\
+deduplikacja & usunięcie powtarzających się pasaży z~zachowaniem kolejności \\
+streaming & czytanie zbioru danych po kawałku, bez pobierania całości (1,8 GB) na dysk \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Kod: \kod{chunk\_article} -- cięcie jednego artykułu}
+\begin{lstlisting}
+def chunk_article(title, text, chunk_words=CHUNK_WORDS,
+                  overlap=OVERLAP_WORDS, min_words=MIN_WORDS):
+    words = text.split()                    # tekst -> lista słów
+    step = chunk_words - overlap            # krok okna: 120 - 25 = 95
+    chunks = []
+    for start in range(0, len(words), step):            # starty: 0, 95, 190, ...
+        fragment = words[start:start + chunk_words]     # maks. 120 słów
+        if len(fragment) >= min_words:                  # pomiń za krótkie (< 20)
+            chunks.append(f"{title}: {' '.join(fragment)}")  # tytuł + treść
+        if start + chunk_words >= len(words):           # doszliśmy do końca tekstu
+            break
+    return chunks
+\end{lstlisting}
+
+\textbf{Przykład z~testu} -- artykuł z~400 słowami \kod{w0 \ldots\ w399}:
+\begin{center}
+\begin{tabular}{cccl}
+\toprule
+\textbf{start} & \textbf{wycinek} & \textbf{liczba słów} & \textbf{uwagi} \\
+\midrule
+0   & \kod{w0}--\kod{w119}   & 120 & pasaż 1 \\
+95  & \kod{w95}--\kod{w214}  & 120 & pasaż 2; \kod{w95}--\kod{w119} to zakładka \\
+190 & \kod{w190}--\kod{w309} & 120 & pasaż 3 \\
+285 & \kod{w285}--\kod{w399} & 115 & pasaż 4; $285+120 \ge 400$ $\Rightarrow$ \kod{break} \\
+\bottomrule
+\end{tabular}
+\end{center}
+Bez \kod{break} powstałby jeszcze pasaż \kod{w380}--\kod{w399}, złożony wyłącznie ze słów,
+które już są w~pasażu 4 -- czysta redundancja.
+
+\subsection{Kod: \kod{build\_passages} -- wiele artykułów, jedna lista}
+\begin{lstlisting}
+def build_passages(articles, max_passages=MAX_PASSAGES):
+    passages = {}                          # słownik: unikalne klucze + kolejność
+    for article in tqdm(articles, desc="Artykuły"):
+        for chunk in chunk_article(article["title"], article["text"]):
+            passages[chunk] = None         # duplikat tylko nadpisze klucz
+            if len(passages) >= max_passages:
+                return list(passages)      # limit osiągnięty -> koniec od razu
+    return list(passages)
+\end{lstlisting}
+
+\begin{intuicja}[Dlaczego słownik zamiast listy]
+Klucze słownika są unikalne, a~Python zachowuje kolejność ich dodawania. Dostajemy więc
+deduplikację z~zachowaniem kolejności ,,za darmo'' (to samo co \kod{list(dict.fromkeys(...))}),
+w~dodatku w~locie, bez drugiego przejścia po danych.
+\end{intuicja}
+
+\subsection{Testy i~wynik}
+Komórka testowa sprawdza na sztucznym artykule: tytuł na początku, maks.\ 120 słów, poprawną
+zakładkę (drugi pasaż zaczyna się od \kod{w95}), brak zgubionych słów, pustą listę dla
+krótkiego tekstu, usuwanie duplikatów i~limit pasaży. Wynik: \textbf{,,Zadanie \#1: testy
+przechodzą''}.
+
+\begin{zapamietaj}{Wynik zadania 1}
+\begin{itemize}[leftmargin=14pt]
+  \item Limit \textbf{100\,000 pasaży} osiągnięto po \textbf{27\,031 artykułach} (18 s),
+        a~nie po pełnych 40\,000 -- funkcja przerwała pobieranie zgodnie z~planem.
+  \item Pierwszy pasaż: ,,AWK: AWK -- interpretowany język programowania\ldots'' --
+        poprawny format \emph{tytuł: treść}.
+  \item Konsekwencja: indeks zawiera tylko artykuły z~początku strumienia, więc części
+        tematów (np.\ ,,Warszawa'', ,,Wisła'') może w~nim nie być.
+\end{itemize}
+\end{zapamietaj}
+
+% =====================================================================
+\section{Zadanie 2 -- komponenty: bi-encoder, cross-encoder, tokenizer BM25}
+% =====================================================================
+
+\subsection{Cel}
+Przygotować trzy narzędzia wyszukiwarki i~zbudować z~nich \textbf{indeks} 100 tys.\ pasaży.
+
+\subsection{Pojęcia}
+\begin{center}
+\begin{tabularx}{\textwidth}{p{3.3cm}X}
+\toprule
+\textbf{Pojęcie} & \textbf{Zwięzła definicja} \\
+\midrule
+embedding & wektor liczb (tu 768) opisujący znaczenie całego tekstu \\
+fp16 & zapis wag na 16 bitach zamiast 32: połowa pamięci GPU, szybsze obliczenia,
+  jakość praktycznie bez zmian \\
+\kod{max\_seq\_length} & maksymalna liczba tokenów, którą model czyta; dłuższy tekst jest
+  obcinany \\
+pooling CLS & jako wektor całego tekstu bierze się wektor pierwszego, specjalnego tokenu \\
+tokenizer BM25 & funkcja zamieniająca tekst na listę ,,czystych'' słów do porównań w~BM25 \\
+stop-words & częste słowa funkcyjne (,,i'', ,,w'', ,,jest''), które nic nie mówią o~temacie \\
+indeks & wszystko, co da się policzyć z~góry: embeddingi pasaży + struktura BM25 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Bi-encoder}
+\begin{lstlisting}
+bi_encoder = SentenceTransformer(
+    EMBEDDER_NAME,                          # sdadas/mmlw-retrieval-roberta-base
+    device=DEVICE,                          # "cuda" albo "cpu"
+    model_kwargs={"dtype": torch.float16} if DEVICE == "cuda" else {},  # fp16 na GPU
+)
+bi_encoder.max_seq_length = 256             # dłuższy tekst jest obcinany
+\end{lstlisting}
+
+\textbf{Co pokazał \kod{print(bi\_encoder)}:}
+\begin{center}
+\begin{tabularx}{\textwidth}{p{4.2cm}X}
+\toprule
+\textbf{Element} & \textbf{Znaczenie} \\
+\midrule
+\kod{(0) Transformer}, \kod{RobertaModel} & polska RoBERTa: tekst $\to$ tokeny $\to$ wektor
+  dla każdego tokenu \\
+\kod{do\_lower\_case: False} & model rozróżnia wielkość liter (w~BM25 zamieniamy na małe sami) \\
+\kod{(1) Pooling}, \kod{cls\_token: True} & wektor całego tekstu = wektor tokenu
+  \kod{<s>}, a~nie średnia tokenów \\
+brak modułu \kod{Normalize} & normalizację robi kod labu: \kod{normalize\_embeddings=True} \\
+wymiar 768, typ \kod{float16} & każdy tekst to 768 liczb; fp16 zadziałało \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Schemat działania: tekst $\to$ tokeny (maks.\ 256) $\to$ RoBERTa $\to$ wektor tokenu
+\kod{<s>} (768 liczb) $\to$ normalizacja $\to$ embedding.
+
+\subsection{Cross-encoder}
+\begin{lstlisting}
+cross_encoder = CrossEncoder(
+    RERANKER_NAME,                          # sdadas/polish-reranker-base-ranknet
+    device=DEVICE,
+    activation_fn=torch.nn.Identity(),      # surowy wynik RankNet, bez sigmoidu
+    model_kwargs={"dtype": torch.float16} if DEVICE == "cuda" else {},
+)
+\end{lstlisting}
+
+\textbf{Budowa (\kod{RobertaForSequenceClassification})} -- ta sama RoBERTa co
+w~bi-encoderze: słownik 50\,001 tokenów, wektory 768, do $\approx$512 tokenów wejścia,
+\textbf{12 warstw} atencji (\kod{query}/\kod{key}/\kod{value}). Na końcu
+\textbf{głowica klasyfikacyjna} zamienia wektor pierwszego tokenu na \textbf{jedną liczbę}.
+
+\textbf{Test sprawdzający:}
+\begin{center}
+\begin{tabularx}{\textwidth}{Xr}
+\toprule
+\textbf{Para (pytanie ,,Ile mieszkańców ma Warszawa?'' + pasaż)} & \textbf{Wynik} \\
+\midrule
+,,Warszawa: stolica Polski, liczy ok.\ 1,8 mln mieszkańców.'' & \textbf{8,16} \\
+,,Warszawa: w~mieście działa wiele muzeów i~teatrów.'' & $-1{,}37$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Oba pasaże są ,,o~Warszawie'', ale tylko pierwszy \emph{odpowiada} na pytanie -- model
+rozpoznał to z~odstępem $\approx$9,5.
+
+\begin{uwaga}[Przykład z~notatnika: trafność $\neq$ prawdziwość]
+Dla pytania ,,Jak dożyć spokojnej starości w~dobrej kondycji?'' re-ranker dał:
+,,zdrowo się odżywiać, unikać alkoholu\ldots'' $\to$ $0{,}39$;
+,,pić alkohol, imprezować\ldots'' $\to$ $\mathbf{0{,}61}$;
+,,Życie to tylko ciąg wspomnień\ldots'' $\to$ $-2{,}03$.
+\begin{itemize}[leftmargin=14pt]
+  \item Wyniki RankNet to nie prawdopodobieństwa -- liczy się kolejność i~odstępy.
+  \item Dwie pierwsze odpowiedzi są niemal remisowe (różnica 0,2), trzecia wyraźnie odrzucona.
+  \item Re-ranker ocenia, czy tekst \emph{wygląda na odpowiedź} na temat pytania, a~nie czy
+        jest prawdziwy lub mądry; przeczenia (,,unikać alkoholu'') są dla modeli trudne.
+\end{itemize}
+\end{uwaga}
+
+\subsection{Tokenizer BM25}
+\begin{lstlisting}
+def bm25_tokenizer(text: str) -> list[str]:
+    tokens = re.findall(r"\w+", text.lower())          # małe litery, bez interpunkcji
+    return [t for t in tokens if t not in STOP_WORDS]   # bez słów funkcyjnych
+\end{lstlisting}
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+\textbf{Etap} & \textbf{,,O czym jest historia Polski?''} \\
+\midrule
+\kod{lower()} & ,,o czym jest historia polski?'' \\
+\kod{re.findall(r"\textbackslash w+")} & \kod{[o, czym, jest, historia, polski]} \\
+bez stop-words & \kod{[czym, historia, polski]} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\kod{\textbackslash w} dopasowuje litery (także ą, ę, ł\ldots), cyfry i~\kod{\_}, więc
+znak zapytania znika -- naprawia to problem \kod{"polski?"} $\neq$ \kod{"polski"} z~przykładu
+na początku notatnika. Wynik testu: \textbf{,,Zadanie \#2: tokenizer działa''}.
+
+\subsection{Budowa indeksu}
+Gotowa funkcja \kod{build\_index} robi dwa kroki:
+\begin{enumerate}
+  \item \textbf{Embeddingi:} bi-encoder koduje 100\,000 pasaży w~paczkach po 128
+        (782 paczki) $\to$ macierz $100\,000 \times 768$. Czas: \textbf{4\,min 40\,s}.
+  \item \textbf{BM25:} \kod{bm25\_tokenizer} tokenizuje każdy pasaż, powstaje indeks słów.
+        Czas: \textbf{13\,s}.
+\end{enumerate}
+Indeks zapisano do \kod{lab4\_index.pt} ($\approx$238 MB; pasaże + embeddingi, BM25
+odtwarza się przy wczytaniu). Plik jest pomijany przez git (\kod{*.pt} w~\kod{.gitignore}).
+
+\begin{zapamietaj}{Dlaczego w~indeksie nie ma cross-encodera}
+\textbf{\color{bi}Embedding pasażu z~bi-encodera nie zależy od pytania}, więc można go policzyć
+wcześniej i~zapisać w~indeksie.
+\textbf{\color{cr}Wynik cross-encodera zawsze dotyczy konkretnej pary pytanie--pasaż}, więc bez
+znanego pytania nie ma czego liczyć.
+\end{zapamietaj}
+
+\subsection{Porównanie trzech narzędzi}
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{p{2.7cm}XX}
+\toprule
+\textbf{Narzędzie} & \textbf{Co robi} & \textbf{Kiedy działa} \\
+\midrule
+\textcolor{bm}{\textbf{tokenizer BM25}} & tekst $\to$ lista słów; BM25 porównuje pytanie
+  z~pasażem po wspólnych słowach & przy budowie indeksu (100 tys.\ pasaży) i~przy każdym
+  pytaniu \\
+\textcolor{bi}{\textbf{bi-encoder}} & 1 tekst $\to$ 1 wektor 768 liczb (znaczenie) &
+  przy budowie indeksu (raz, wszystkie pasaże) i~przy każdym pytaniu (samo pytanie) \\
+\textcolor{cr}{\textbf{cross-encoder}} & 2 teksty razem (pytanie, pasaż) $\to$ 1 liczba
+  (czy odpowiada) & dopiero przy wyszukiwaniu, tylko dla kilkudziesięciu kandydatów \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% =====================================================================
+\section{Zadanie 3 -- wyszukiwarka hybrydowa z~re-rankingiem}
+% =====================================================================
+
+\subsection{Cel}
+Napisać funkcję \kod{search}, która dla pytania zwraca 10 najlepszych pasaży, oraz pomocniczą
+funkcję \kod{rrf\_fuse} łączącą rankingi.
+
+\subsection{Pojęcia}
+\begin{center}
+\begin{tabularx}{\textwidth}{p{3.3cm}X}
+\toprule
+\textbf{Pojęcie} & \textbf{Zwięzła definicja} \\
+\midrule
+kandydat & pasaż wstępnie wybrany przez szybką metodę, który trafia do dalszej oceny \\
+\kod{n\_candidates} & ilu kandydatów bierze każda gałąź (domyślnie 50) \\
+RRF & łączenie rankingów na podstawie miejsc: $\sum 1/(60+\text{miejsce})$ \\
+\textbf{hybrid} & łączy RRF-em dwie listy kandydatów -- z~BM25 (po słowach) i~z~bi-encodera
+  (po znaczeniu) -- w~jeden ranking \\
+\textbf{rerank} & bierze tych samych kandydatów z~hybrydy i~ustala ich ostateczną kolejność
+  cross-encoderem, który czyta pytanie razem z~każdym pasażem \\
+kontrakt & umówiony format wyniku \kod{search} (klucze i~typy), wymagany przez ewaluację
+  i~lab 5 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Kod: \kod{rrf\_fuse}}
+\begin{lstlisting}
+def rrf_fuse(*rankings, k=RRF_K):                       # dowolna liczba list
+    scores = collections.defaultdict(float)             # pasaż -> punkty (start 0.0)
+    for ranking in rankings:                            # najpierw BM25, potem dense
+        for rank, idx in enumerate(ranking, start=1):   # miejsca od 1 (nie od 0!)
+            scores[idx] += 1.0 / (k + rank)             # punkty za to miejsce
+    return sorted(scores.items(), key=lambda item: item[1], reverse=True)
+\end{lstlisting}
+
+Test: \kod{rrf\_fuse([1, 2, 3], [3, 1])} $\to$ kolejność \textbf{1, 3, 2}
+(punkty: $1/61+1/62$, $1/63+1/61$, $1/62$). Szczegóły i~intuicja: sekcja~6.
+
+\subsection{Kod: \kod{search} -- sekcja po sekcji}
+
+\begin{lstlisting}
+    # 1. BM25: 50 pasaży z największą liczbą wspólnych (rzadkich) słów
+    bm25_list = []
+    if method in ("bm25", "hybrid", "rerank"):
+        bm25_scores = index["bm25"].get_scores(index["tokenizer"](query))
+        top = np.argsort(-bm25_scores)[:n_candidates]
+        # wynik 0 = brak wspólnych słów -> nie jest trafieniem
+        bm25_list = [int(i) for i in top if bm25_scores[i] > 0]
+
+    # 2. Bi-encoder: 50 pasaży najbliższych znaczeniowo
+    dense_list, dense_scores = [], []
+    if method in ("dense", "hybrid", "rerank"):
+        q_emb = embed_query(query)                   # + "zapytanie: ", wektor 768
+        cos = index["embeddings"] @ q_emb            # cosinus z każdym pasażem naraz
+        k = min(n_candidates, len(index["passages"]))
+        top_scores, top_idx = torch.topk(cos, k=k)  # najlepsze cosinusy i ich numery
+        dense_list = top_idx.tolist()
+        dense_scores = top_scores.float().tolist()
+
+    # miejsca w gałęziach -> pola bm25_rank / dense_rank (brak klucza = None)
+    bm25_rank = {idx: r for r, idx in enumerate(bm25_list, start=1)}
+    dense_rank = {idx: r for r, idx in enumerate(dense_list, start=1)}
+
+    # 3. Połączenie: lista par (pasaż, wynik) od najlepszego
+    if method == "bm25":
+        scored = [(i, float(bm25_scores[i])) for i in bm25_list]
+    elif method == "dense":
+        scored = list(zip(dense_list, dense_scores))
+    else:
+        scored = rrf_fuse(bm25_list, dense_list)     # hybrid i rerank
+
+    # 4. Re-ranking: cross-encoder ocenia każdego kandydata (pytanie BEZ prefiksu)
+    if method == "rerank" and scored:
+        candidates = [i for i, _ in scored]
+        pairs = [(query, index["passages"][i]) for i in candidates]
+        ce_scores = cross_encoder.predict(pairs, show_progress_bar=False)
+        scored = sorted(zip(candidates, map(float, ce_scores)),
+                        key=lambda item: item[1], reverse=True)
+
+    # 5. Top N w formacie kontraktu
+    return [
+        {"rank": r, "id": index["ids"][i], "passage": index["passages"][i],
+         "score": float(s),
+         "bm25_rank": bm25_rank.get(i), "dense_rank": dense_rank.get(i)}
+        for r, (i, s) in enumerate(scored[:top_n], start=1)
+    ]
+\end{lstlisting}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{cp{2.6cm}X}
+\toprule
+\textbf{\#} & \textbf{Sekcja} & \textbf{Za co odpowiada} \\
+\midrule
+1 & BM25 & tokenizuje pytanie i~wybiera 50 pasaży z~największym wynikiem BM25;
+  odrzuca pasaże z~wynikiem 0 (brak wspólnych słów) \\
+2 & bi-encoder & koduje \emph{samo pytanie} i~porównuje je z~gotowymi embeddingami
+  100 tys.\ pasaży jednym mnożeniem macierzy \\
+3 & połączenie & dla \kod{bm25}/\kod{dense} -- wynik danej gałęzi; dla
+  \kod{hybrid}/\kod{rerank} -- RRF z~obu list ($\le$100 kandydatów) \\
+4 & re-ranking & cross-encoder czyta pytanie z~każdym kandydatem i~ustala ostateczną
+  kolejność \\
+5 & zwrot & 10 najlepszych jako lista słowników zgodna z~kontraktem \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{\kod{method}} & \textbf{1.\ BM25} & \textbf{2.\ bi-encoder} & \textbf{3.\ RRF} & \textbf{4.\ cross-enc.} \\
+\midrule
+\kod{bm25}   & \checkmark & & & \\
+\kod{dense}  & & \checkmark & & \\
+\kod{hybrid} & \checkmark & \checkmark & \checkmark & \\
+\kod{rerank} & \checkmark & \checkmark & \checkmark & \checkmark \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{intuicja}[Najważniejsze w~jednym zdaniu]
+Sekcje 1--3 szybko zawężają 100 tys.\ pasaży do $\approx$100 kandydatów, sekcja 4 dokładnie
+ich sortuje, a~sekcja 5 zwraca top 10. W~zadaniu 3 \emph{niczego nie osadzamy od nowa} --
+kodujemy tylko pytanie i~szukamy w~gotowym indeksie z~zadania 2.
+\end{intuicja}
+
+\subsection{Kontrakt wyników}
+\begin{center}
+\begin{tabularx}{\textwidth}{p{3.2cm}p{2.2cm}X}
+\toprule
+\textbf{Klucz} & \textbf{Typ} & \textbf{Znaczenie} \\
+\midrule
+\kod{rank} & \kod{int} & miejsce w~wynikach, od 1 \\
+\kod{id} & \kod{str} & identyfikator pasażu (napis, jak klucze qrels) \\
+\kod{passage} & \kod{str} & treść pasażu \\
+\kod{score} & \kod{float} & wynik metody (BM25 / cosinus / RRF / cross-encoder), malejąco \\
+\kod{bm25\_rank}, \kod{dense\_rank} & \kod{int} / \kod{None} & miejsce pasażu w~danej gałęzi
+  albo \kod{None}, jeśli gałąź go nie zwróciła \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Kolumny \kod{bm25\_rank} i~\kod{dense\_rank} pokazują, \emph{skąd} przyszedł wynik: np.\ pasaż
+na 1.\ miejscu z~\kod{bm25\_rank = 37} i~\kod{dense\_rank = None} znalazło tylko BM25, nisko,
+a~dopiero cross-encoder wyciągnął go na górę. Wynik testu: \textbf{,,Zadanie \#3: kontrakt
+search() spełniony''}.
+
+\subsection{Zapytania testowe na Wikipedii}
+Cztery gotowe zapytania (,,Ile mieszkańców ma Warszawa?'', ,,Jak długa jest Wisła?'',
+,,Wymień pięciu polskich noblistów.'', ,,Jak nazywał się pierwszy król Polski?'') uruchamiają
+pełny potok (\kod{rerank}). Ograniczenia, o~których trzeba pamiętać przy ocenie wyników:
+\begin{itemize}
+  \item indeks to tylko pierwsze $\approx$27 tys.\ artykułów -- artykułu z~odpowiedzią może
+        w~nim nie być i~wtedy wyszukiwarka zwraca tylko pasaże ,,najbliższe'' pytaniu;
+  \item pytania listowe (nobliści) mają odpowiedź rozproszoną po wielu artykułach;
+  \item dane są z~kwietnia 2023 r.
+\end{itemize}
+
+% =====================================================================
+\section{Zadanie 4 -- ewaluacja i~porównanie metod}
+% =====================================================================
+
+\subsection{Cel}
+Zmierzyć jakość i~koszt każdej metody (\kod{bm25}, \kod{dense}, \kod{hybrid}, \kod{rerank}),
+sprawdzić wpływ normalizacji form wyrazów na BM25 i~wpływ \kod{n\_candidates}.
+
+\subsection{Pojęcia}
+\begin{center}
+\begin{tabularx}{\textwidth}{p{3.3cm}X}
+\toprule
+\textbf{Pojęcie} & \textbf{Zwięzła definicja} \\
+\midrule
+allegro-faq & zbiór z~PolEval 2022: 921 pasaży FAQ Allegro, 900 pytań, znane trafne pary \\
+qrels & tabela ,,pytanie $\to$ trafne pasaże''; wzorzec do liczenia metryk \\
+Recall@10 & czy trafny pasaż w~ogóle jest w~top 10 \\
+MRR@10 & jak wysoko jest pierwszy trafny ($1/\text{miejsce}$, 0 gdy brak w~top 10) \\
+nDCG@10 & jak dobra jest cała kolejność (kara logarytmiczna za niskie pozycje) \\
+ms/zapytanie & średni czas jednego wyszukiwania \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Ewaluacja buduje osobny, mały indeks z~921 pasaży allegro-faq (tymi samymi funkcjami)
+i~koduje wszystkie 900 pytań naraz (\kod{embed\_queries}). Wzory metryk: sekcja~8.
+
+\subsection{Wyniki czterech metod (\kod{n\_candidates = 50})}
+\begin{center}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{lcccr}
+\toprule
+\textbf{Metoda} & \textbf{Recall@10} & \textbf{MRR@10} & \textbf{nDCG@10} & \textbf{ms/zapytanie} \\
+\midrule
+\textcolor{bm}{bm25}   & 0,673 & 0,441 & 0,492 & 3,0 \\
+\textcolor{bi}{dense}  & 0,908 & 0,697 & 0,747 & \textbf{0,8} \\
+\textcolor{fu}{hybrid} & 0,838 & 0,573 & 0,633 & 6,4 \\
+\textcolor{cr}{rerank} & \textbf{0,941} & \textbf{0,778} & \textbf{0,816} & 228,4 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{enumerate}
+  \item \textbf{rerank najlepszy we wszystkich metrykach} -- czyta pytanie z~pasażem, więc
+        ocenia, czy pasaż odpowiada. Ocenia też \emph{wszystkich} $\approx$100 kandydatów
+        z~hybrydy, więc wyciąga trafne pasaże zepchnięte przez RRF niżej niż na 10.\ miejsce
+        (Recall@10: 0,838 $\to$ 0,941).
+  \item \textbf{bm25 najsłabszy} -- pytania i~FAQ używają innych słów, a~fleksja rozbija
+        dopasowania (,,zwrot'' $\neq$ ,,zwrotu'').
+  \item \textbf{hybrid gorszy od samego dense} -- RRF daje obu listom równą wagę, a~BM25 jest
+        tu dużo słabsze, więc jego kandydaci spychają w~dół trafienia z~dense.
+  \item \textbf{koszt} -- rerank $\approx$285$\times$ wolniejszy od dense ($\approx$100 przejść
+        cross-encodera na pytanie). Czas dense nie obejmuje kodowania pytania (zrobionego
+        wcześniej wsadowo).
+\end{enumerate}
+
+\subsection{BM25 z~normalizacją form wyrazów}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{p{2.4cm}XX}
+\toprule
+ & \textbf{Lematyzacja} & \textbf{Stemming} \\
+\midrule
+na czym polega & zamiana słowa na \textbf{formę słownikową} (lemat) na podstawie słownika
+  i~gramatyki & \textbf{obcięcie końcówki} według prostych reguł, bez rozumienia gramatyki \\
+przykład & ,,Warszawy'' $\to$ ,,Warszawa'', ,,poszedłem'' $\to$ ,,pójść'' &
+  ,,Warszawy'', ,,Warszawie'' $\to$ ,,warsz'' \\
+zalety & dokładna, wynik to prawdziwe słowo & bardzo szybki i~prosty \\
+wady & wolniejsza, wymaga modelu (spaCy, Morfeusz2) & zgrubny; nie łączy form
+  nieregularnych, czasem skleja różne słowa \\
+\bottomrule
+\end{tabularx}
+\end{center}
+W skrócie: lematyzacja = ,,sprawdź w~słowniku'', stemming = ,,utnij końcówkę''. W~labie
+wybrano najprostszy stemming: \textbf{pierwsze 6 znaków} słowa.
+
+\begin{lstlisting}
+def bm25_tokenizer_stem(text: str, prefix_len: int = 6) -> list[str]:
+    # tokenizer z zadania 2 + obcięcie każdego słowa do 6 znaków
+    return [t[:prefix_len] for t in bm25_tokenizer(text)]
+
+# KOPIA indeksu z podmienionymi dwoma kluczami (oryginał bez zmian)
+eval_index_norm = eval_index | {
+    "bm25": build_bm25(list(passages_eval.values()), tokenizer=bm25_tokenizer_stem),
+    "tokenizer": bm25_tokenizer_stem,      # pytanie też musi być stemmowane!
+}
+evaluate_method("bm25 + stemming (6 znaków)", eval_index_norm, "bm25")
+\end{lstlisting}
+
+Przykład: ,,Jak zwrócić przesyłkę i~odzyskać płatność?'' $\to$
+\kod{['zwróci', 'przesy', 'odzysk', 'płatno']}.
+
+\begin{center}
+\begin{tabular}{lcccr}
+\toprule
+ & \textbf{Recall@10} & \textbf{MRR@10} & \textbf{nDCG@10} & \textbf{ms} \\
+\midrule
+bm25 & 0,673 & 0,441 & 0,492 & 3,0 \\
+bm25 + stemming & \textbf{0,789} & \textbf{0,515} & \textbf{0,578} & 1,2 \\
+zmiana & $+0{,}117$ & $+0{,}075$ & $+0{,}087$ & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{zapamietaj}{Wniosek ze stemmingu}
+Prymitywne obcięcie słów do 6 znaków poprawia Recall@10 BM25 o~$\approx$12 punktów
+procentowych -- polska fleksja realnie szkodzi wyszukiwaniu leksykalnemu. BM25 ze stemmingiem
+(0,789) pozostaje jednak słabsze od dense (0,908): stemming łączy \emph{odmiany} słowa, ale nie
+\emph{synonimy} (,,oddać'' $\neq$ ,,zwrócić'') -- to potrafi tylko model semantyczny.
+Różnica czasu (1,2 vs 3,0 ms) jest zbyt mała, by ją interpretować.
+\end{zapamietaj}
+
+\subsection{Wpływ \kod{n\_candidates}}
+\begin{center}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{lccccr}
+\toprule
+\textbf{Metoda} & \textbf{n\_cand.} & \textbf{Recall@10} & \textbf{MRR@10} & \textbf{nDCG@10} & \textbf{ms} \\
+\midrule
+hybrid & 10  & \textbf{0,905} & \textbf{0,594} & \textbf{0,667} & 6,2 \\
+hybrid & 50  & 0,838 & 0,573 & 0,633 & 6,4 \\
+hybrid & 100 & 0,833 & 0,572 & 0,631 & 2,0 \\
+\midrule
+rerank & 10  & 0,939 & 0,780 & 0,817 & \textbf{45,5} \\
+rerank & 50  & 0,941 & 0,778 & 0,816 & 228,4 \\
+rerank & 100 & 0,939 & 0,775 & 0,814 & 400,4 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Hybryda: mniej kandydatów $\Rightarrow$ lepiej.} W~RRF pasaż obecny w~\emph{obu}
+listach, nawet nisko, może pokonać pasaż na 1.\ miejscu tylko w~jednej:
+\[
+\underbrace{\tfrac{1}{60+30}+\tfrac{1}{60+30}}_{\text{30.\ miejsce w obu}} = 0{,}0222
+\;>\;
+\underbrace{\tfrac{1}{60+1}}_{\text{1.\ miejsce tylko w dense}} = 0{,}0164 .
+\]
+Im dłuższe listy, tym więcej takich ,,przeciętnych w~obu'' pasaży spychających trafienia
+z~dense. Przy 10 kandydatach nakładek jest mało i~hybryda działa prawie jak samo dense.
+
+\paragraph{Re-ranking: jakość stała, koszt liniowy.} Różnice jakości $\pm$0,003 (szum), czas
+rośnie prawie 9$\times$ (45 $\to$ 400 ms). Na tym zbiorze trafny pasaż prawie zawsze jest już
+wśród $\approx$20 kandydatów, więc \kod{n\_candidates = 10} daje tę samą jakość ok.\ 5$\times$
+taniej. Na dużym korpusie (100 tys.\ pasaży Wikipedii) więcej kandydatów może mieć większe
+znaczenie. Czasy rzędu kilku ms (np.\ 2,0 ms) są podatne na szum pomiaru.
+
+\subsection{Wnioski}
+\begin{tcolorbox}[enhanced,colback=ok!5,colframe=ok,fonttitle=\bfseries,
+  title=Wnioski z~zadania 4,breakable]
+\begin{itemize}[leftmargin=14pt]
+  \item \textbf{Najlepsza metoda: rerank} (Recall@10 0,941, MRR@10 0,778, nDCG@10 0,816) --
+        kosztem $\approx$228 ms na pytanie.
+  \item \textbf{dense} daje bardzo dobrą jakość (0,908) niemal za darmo (0,8 ms) -- radzi
+        sobie z~parafrazami.
+  \item \textbf{bm25} jest najsłabszy; \textbf{stemming} poprawia go wyraźnie
+        (0,673 $\to$ 0,789), ale nie dorównuje dense.
+  \item \textbf{hybrid} z~RRF opłaca się tylko, gdy obie gałęzie są porównywalnie dobre;
+        tu pogarsza wynik dense, chyba że listy są krótkie (\kod{n\_candidates = 10}: 0,905).
+  \item \textbf{n\_candidates}: dla rerank jakość praktycznie stała, a~czas rośnie liniowo --
+        na tym zbiorze 10 kandydatów wystarcza.
+\end{itemize}
+\end{tcolorbox}
+
+% =====================================================================
+\section{Słowniczek pojęć}
+% =====================================================================
+
+\begin{description}[style=multiline,leftmargin=3.5cm,itemsep=3pt,font=\bfseries\color{akcent}]
+  \item[RAG] model językowy, który przed odpowiedzią wyszukuje fragmenty w~bazie dokumentów
+        i~odpowiada na ich podstawie.
+  \item[Retriever] komponent wyszukujący pasaże dla pytania (temat labu 4).
+  \item[Pasaż] fragment artykułu ($\approx$120 słów) z~tytułem; jednostka indeksowana
+        i~zwracana przez wyszukiwarkę.
+  \item[Chunking, zakładka] dzielenie tekstu na pasaże; zakładka to wspólna część sąsiednich
+        pasaży (25 słów).
+  \item[Tokenizer] funkcja dzieląca tekst na tokeny (w~BM25: słowa; w~modelach: kawałki słów).
+  \item[Stop-words] częste słowa funkcyjne usuwane przed BM25 (,,i'', ,,w'', ,,jest'').
+  \item[Stemming] sprowadzanie form słowa do wspólnej postaci przez obcięcie końcówki.
+  \item[Lematyzacja] sprowadzanie słowa do formy słownikowej (lematu) na podstawie słownika.
+  \item[BM25] ranking leksykalny: punkty za wspólne słowa pytania i~pasażu, więcej za rzadkie
+        słowa (IDF), z~nasyceniem częstości i~normalizacją długości.
+  \item[IDF] waga słowa tym większa, im w~mniejszej liczbie dokumentów występuje.
+  \item[Embedding] wektor liczb (tu 768) opisujący znaczenie tekstu.
+  \item[Cosinus] miara podobieństwa kierunku dwóch wektorów; dla wektorów znormalizowanych
+        równa iloczynowi skalarnemu.
+  \item[Pooling (CLS / mean)] zamiana wektorów wszystkich tokenów na jeden wektor tekstu:
+        wektor pierwszego tokenu (CLS) albo średnia (mean).
+  \item[Bi-encoder] koduje pytanie i~pasaż \emph{osobno} na wektory i~porównuje je cosinusem;
+        szybki, bo embeddingi pasaży liczy się z~góry.
+  \item[Cross-encoder] dostaje parę pytanie--pasaż \emph{razem} i~zwraca jeden wskaźnik
+        dopasowania; dokładny, ale każdą parę liczy od nowa.
+  \item[RankNet] uczenie rankingowe parami: model uczy się, który z~dwóch pasaży powinien być
+        wyżej; wynik to surowa liczba, liczy się tylko kolejność.
+  \item[Indeks] wszystko, co da się policzyć z~góry: embeddingi pasaży i~struktura BM25.
+  \item[Kandydat] pasaż wstępnie wybrany przez szybką metodę do dalszej oceny.
+  \item[RRF] łączenie rankingów według miejsc: $\sum 1/(60+\text{miejsce})$; nie wymaga
+        wspólnej skali wyników.
+  \item[Hybrid] łączy RRF-em kandydatów z~BM25 i~bi-encodera w~jeden ranking.
+  \item[Rerank] ustala ostateczną kolejność kandydatów z~hybrydy cross-encoderem.
+  \item[\kod{n\_candidates}] liczba kandydatów brana z~każdej gałęzi.
+  \item[Qrels] wzorcowe oznaczenia, które pasaże są trafne dla każdego pytania.
+  \item[Recall@k] odsetek trafnych pasaży znalezionych w~top-$k$.
+  \item[MRR@k] średnia z~$1/\text{miejsce}$ pierwszego trafnego pasażu (0, gdy brak w~top-$k$).
+  \item[nDCG@k] jakość całej kolejności: trafienia dyskontowane $\log_2(i+1)$, podzielone przez
+        wynik idealnego rankingu.
+  \item[fp16] zapis liczb na 16 bitach: mniej pamięci i~szybsze obliczenia na GPU.
+  \item[\kod{max\_seq\_length}] maksymalna długość wejścia modelu w~tokenach; dłuższy tekst
+        jest obcinany.
+  \item[\kod{FAST\_MODE}] tryb testowy notatnika: małe modele zastępcze i~mały korpus.
+\end{description}
+
+\vfill
+\begin{tcolorbox}[colback=akcent!5,colframe=akcent,title=\textbf{Lab 4 w~trzech zdaniach}]
+Pocięliśmy Wikipedię na 100 tys.\ pasaży, zakodowaliśmy je bi-encoderem i~zaindeksowaliśmy
+w~BM25, a~funkcja \kod{search} łączy obie gałęzie RRF-em i~sortuje kandydatów cross-encoderem.
+Na allegro-faq najlepszy okazał się rerank (Recall@10 0,941), ale jest $\approx$285$\times$
+wolniejszy od samego dense (0,908), a~hybryda bez re-rankingu pogorszyła wynik, bo BM25 było
+tu dużo słabsze. Stemming poprawił BM25 o~$\approx$12 p.p., a~dla rerank 10 kandydatów dało
+tę samą jakość co 50 przy 5$\times$ niższym koszcie.
+\end{tcolorbox}
+
+\end{document}
