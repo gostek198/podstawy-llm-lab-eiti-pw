@@ -1,0 +1,449 @@
+% Lab 7 – Agenci LLM — notatka techniczna (zwięzła, praktyczna)
+% Kompilacja: pdflatex Lab7_notatka_techniczna.tex (dwa razy)
+\documentclass[11pt,a4paper]{article}
+
+% ---------- język i czcionki ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[polish]{babel}
+\usepackage{microtype}
+
+% ---------- układ strony ----------
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{parskip}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Lab 7 -- Agenci LLM}
+\fancyhead[R]{\small Notatka techniczna}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- matematyka, tabele, kolory ----------
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\definecolor{akcent}{HTML}{1F4E79}
+\definecolor{tekst}{HTML}{2E75B6}
+\definecolor{obraz}{HTML}{D35400}
+\definecolor{ok}{HTML}{1E8449}
+\definecolor{zle}{HTML}{C0392B}
+\definecolor{fu}{HTML}{6C3483}
+\definecolor{kodtlo}{HTML}{F5F7FA}
+\definecolor{kodkom}{HTML}{6A737D}
+\definecolor{kodstr}{HTML}{A31515}
+\definecolor{kodkw}{HTML}{0033B3}
+
+\usepackage[colorlinks=true,linkcolor=akcent,urlcolor=tekst]{hyperref}
+
+% ---------- ramki ----------
+\usepackage[most]{tcolorbox}
+\newtcolorbox{kluczowe}[1][Najważniejsze]{enhanced,breakable,colback=akcent!5,colframe=akcent,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{intuicja}[1][Intuicja]{enhanced,breakable,colback=tekst!5,colframe=tekst,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{uwaga}[1][Uwaga]{enhanced,breakable,colback=zle!5,colframe=zle,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{wlab}[1][Wynik z labu]{enhanced,breakable,colback=ok!5,colframe=ok,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{praktyka}[1][W praktyce]{enhanced,breakable,colback=fu!5,colframe=fu,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+
+% ---------- kod ----------
+\usepackage{listings}
+\lstdefinestyle{py}{
+  language=Python,
+  backgroundcolor=\color{kodtlo},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{kodkw}\bfseries,
+  commentstyle=\color{kodkom}\itshape,
+  stringstyle=\color{kodstr},
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{black!15},
+  framesep=4pt,
+  xleftmargin=6pt,xrightmargin=6pt,
+  columns=fullflexible,
+  keepspaces=true,
+  extendedchars=true,
+  literate={ą}{{\k{a}}}1 {ć}{{\'c}}1 {ę}{{\k{e}}}1 {ł}{{\l{}}}1 {ń}{{\'n}}1
+           {ó}{{\'o}}1 {ś}{{\'s}}1 {ź}{{\'z}}1 {ż}{{\.z}}1
+           {Ą}{{\k{A}}}1 {Ć}{{\'C}}1 {Ę}{{\k{E}}}1 {Ł}{{\L{}}}1 {Ń}{{\'N}}1
+           {Ó}{{\'O}}1 {Ś}{{\'S}}1 {Ź}{{\'Z}}1 {Ż}{{\.Z}}1 {–}{{--}}1,
+}
+\lstset{style=py}
+\newcommand{\kod}[1]{\texttt{#1}}
+\usepackage{needspace}
+\usetikzlibrary{positioning,arrows.meta}
+\tikzset{
+  wezel/.style={draw=akcent,fill=akcent!6,rounded corners=2pt,font=\footnotesize\ttfamily,
+    inner sep=4pt,minimum height=6mm,align=center},
+  spec/.style={wezel,draw=obraz,fill=obraz!8},
+  kon/.style={wezel,draw=ok,fill=ok!8},
+  strz/.style={-{Stealth[length=2mm]},thick,draw=black!65},
+  opis/.style={font=\scriptsize,align=center}
+}
+
+\title{\vspace{-1.2cm}\textbf{\color{akcent}Lab 7 -- Agenci LLM: rekomendacja przychodni}\\[4pt]
+\large Notatka techniczna: użyte technologie, zwięźle i~praktycznie}
+\author{Podstawy wielkich modeli językowych z zastosowaniami -- EiTI PW}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{tcolorbox}[enhanced,colback=ok!6,colframe=ok,fonttitle=\bfseries,
+  title={Na czym polegał ten lab},left=8pt,right=8pt,top=6pt,bottom=6pt]
+Zbudowałem asystenta, który na podstawie problemu zdrowotnego i~lokalizacji poleca przychodnię
+w~Warszawie (dane fikcyjne: 150 przychodni, 671 opinii). Powstały dwie wersje:
+\textbf{workflow}, w~którym kolejność kroków ustala kod, i~\textbf{agent ReAct}, w~którym kolejny krok
+wybiera model. Obie korzystają z~tych samych funkcji wyszukiwania i~lokalnego modelu PLLuM-8B.
+Na 16 zapytaniach testowych \textbf{workflow wypadł wyraźnie lepiej}.
+\end{tcolorbox}
+
+\begin{kluczowe}[Najważniejsze do zapamiętania]
+\begin{enumerate}[leftmargin=*,label=\textbf{\arabic*.}]
+\item \textbf{LangChain} daje klocki (prompt, model, parser, narzędzie), \textbf{LangGraph} układa je
+  w~graf z~warunkami, pętlami i~pamięcią.
+\item \textbf{Workflow}: o~następnym kroku decyduje kod. \textbf{Agent}: decyduje model.
+\item Model \textbf{niczego sam nie wykonuje}. Zwraca tekst (JSON) z~nazwą narzędzia i~argumentami,
+  a~narzędzie uruchamia nasz kod.
+\item \textbf{ReAct} to pętla: myśl $\rightarrow$ akcja $\rightarrow$ obserwacja, aż do odpowiedzi,
+  pytania albo limitu kroków.
+\item \textbf{Błąd nie przerywa pętli} -- wraca do modelu jako komunikat, żeby mógł się poprawić.
+\item \textbf{Nie ufamy modelowi}: kod sprawdza lokalizację, typy argumentów i~identyfikatory
+  polecanych przychodni.
+\item Agenta ocenia się \textbf{na zbiorze zapytań z~oczekiwaniami}, a~nie ,,na oko''.
+\end{enumerate}
+\end{kluczowe}
+
+% =====================================================================
+\section{Użyte technologie}
+% =====================================================================
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.9cm}LL}
+\toprule
+\textbf{Technologia} & \textbf{Co to jest} & \textbf{Do czego w~labie}\\
+\midrule
+PLLuM-8B-instruct & polski model językowy (Llama 8B) & parsowanie prośby, wybór narzędzi, odpowiedź\\
+\kod{bitsandbytes} & kwantyzacja wag do 4 bitów & model mieści się na T4 (wagi ok.\ 5--6 GB)\\
+LangChain 1.4 & łączenie modelu z~resztą programu & łańcuchy \kod{prompt | llm | parser}, \kod{@tool}\\
+LangGraph 1.2 & przepływy jako grafy ze stanem & workflow, agent, pamięć rozmowy\\
+MMLW-roberta-large & bi-enkoder: tekst $\rightarrow$ wektor 1024 & wektory opinii i~zapytań\\
+FAISS & biblioteka do szukania podobnych wektorów & wyszukiwanie opinii\\
+pandas & tabele danych & filtr po specjalizacji, dzielnicy, ocenie\\
+Pydantic & sprawdzanie typów & kontrola argumentów narzędzi\\
+\bottomrule
+\end{tabularx}
+\end{center}
+Środowisko: Google Colab, Tesla T4, PyTorch 2.14.
+
+% =====================================================================
+\section{Model: PLLuM-8B w~4 bitach}
+% =====================================================================
+\begin{lstlisting}
+BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                   bnb_4bit_compute_dtype=torch.float16,   # T4 nie obsługuje bfloat16
+                   bnb_4bit_use_double_quant=True)
+hf_pipe = pipeline("text-generation", model=model, tokenizer=tokenizer, max_new_tokens=512,
+                   do_sample=False, return_full_text=False, add_special_tokens=False)
+llm = ChatHuggingFace(llm=HuggingFacePipeline(pipeline=hf_pipe), tokenizer=tokenizer)
+\end{lstlisting}
+\begin{itemize}
+\item \kod{do\_sample=False} -- zawsze najbardziej prawdopodobny token, więc wyniki są powtarzalne.
+\item \kod{return\_full\_text=False} -- zwraca samą odpowiedź. Z~doklejonym promptem parser znalazłby
+  JSON z~promptu zamiast odpowiedzi.
+\item \kod{add\_special\_tokens=False} -- token początku (BOS) dodaje już szablon czatu.
+\item \kod{ChatHuggingFace} -- opakowanie dla LangChain, stosuje szablon czatu modelu.
+\end{itemize}
+
+\begin{uwaga}[Model bez narzędzi zmyśla]
+Na pytanie o~najbliższą przychodnię PLLuM podał ,,Przychodnię Optum przy ulicy Grochowskiej 301'',
+choć nie miał dostępu do żadnych danych. Dlatego fakty mają pochodzić z~narzędzi, a~model ma je
+tylko wybrać i~opisać.
+\end{uwaga}
+
+% =====================================================================
+\section{LangChain: łańcuchy i~narzędzia}
+% =====================================================================
+\textbf{Łańcuch (LCEL)} -- wynik jednego elementu trafia do następnego:
+\begin{lstlisting}
+parse_chain = parse_prompt | llm | StrOutputParser()
+parse_chain.invoke({"user_query": "Mam cukrzycę, mieszkam na Ursynowie"})
+\end{lstlisting}
+\textbf{Narzędzie} to zwykła funkcja z~dekoratorem \kod{@tool}:
+\begin{lstlisting}
+@tool
+def search_clinics(problem: str, location: str = "", min_rating: float = 0.0) -> dict:
+    """Wyszukuje przychodnie w Warszawie. problem: opis problemu zdrowotnego..."""
+\end{lstlisting}
+\begin{praktyka}[Docstring i~typy są częścią działania programu]
+\textbf{Docstring} trafia do promptu i~na jego podstawie model wybiera narzędzie. Z~\textbf{typów}
+powstaje schemat, więc \kod{min\_rating="dużo"} kończy się błędem \kod{ValidationError}, zanim
+funkcja się uruchomi.
+\end{praktyka}
+
+% =====================================================================
+\section{Wyszukiwanie: filtr, opinie, ranking}
+% =====================================================================
+\begin{enumerate}
+\item \textbf{Filtr (pandas i~reguły).} Specjalizację wykrywają rdzenie słów (\kod{cukrzy}
+  $\rightarrow$ diabetologia), dzielnicę -- tabela odmian (,,na Ursynowie'' $\rightarrow$ Ursynów).
+\item \textbf{Opinie (MMLW + FAISS).} Szukamy opinii o~znaczeniu podobnym do problemu, tylko wśród
+  przychodni z~filtra.
+\item \textbf{Ranking.} $0{,}6\cdot\text{ocena} + 0{,}2\cdot\ln(1+\text{liczba ocen}) +
+  0{,}2\cdot\text{średnia ocena trafnych opinii}$. Brak ocen lub opinii = neutralne 3,0, a~nie 0.
+\end{enumerate}
+\needspace{7\baselineskip}
+\begin{lstlisting}
+index = faiss.IndexFlatIP(1024)                  # iloczyn skalarny = kosinus
+index.add(review_vectors)                        # 671 opinii
+query = embeddings.embed_query("zapytanie: " + problem)       # prefiks wymagany przez MMLW
+params = faiss.SearchParameters(sel=faiss.IDSelectorBatch(allowed))  # tylko opinie kandydatów
+\end{lstlisting}
+\begin{praktyka}[Filtr w~trakcie wyszukiwania]
+\kod{IDSelectorBatch} ogranicza wyszukiwanie do dozwolonych opinii. Filtrowanie dopiero po pobraniu
+najlepszych wyników z~całej bazy mogłoby zostawić wielu kandydatów bez żadnej opinii.
+\end{praktyka}
+
+% =====================================================================
+\section{LangGraph: workflow}
+% =====================================================================
+\begin{itemize}
+\item \textbf{Stan} -- słownik wspólny dla całego grafu (prośba, kandydaci, opinie, odpowiedź).
+\item \textbf{Węzeł} -- funkcja: dostaje stan, zwraca \emph{tylko zmienione pola}.
+\item \textbf{Krawędź} -- przejście stałe (\kod{add\_edge}) albo warunkowe
+  (\kod{add\_conditional\_edges}: funkcja zwraca nazwę następnego węzła).
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}[node distance=6mm and 6mm]
+\node[wezel] (p) {parse\_request};
+\node[wezel,right=of p] (s) {structured\_search};
+\node[wezel,right=13mm of s] (r) {reviews\_rag};
+\node[wezel,right=of r] (k) {ranking};
+\node[kon,right=of k] (a) {answer};
+\node[spec,below=9mm of s] (x) {relax\_filters};
+\node[spec,below=9mm of p] (e) {emergency (112)};
+\node[opis,above=5mm of p] (st) {START};
+\draw[strz] (st)--(p);
+\draw[strz] (st.west) -- ++(-15mm,0) |- node[opis,pos=.25,left]{stan\\nagły} (e.west);
+\draw[strz] (p)--(s);
+\draw[strz] (s)-- node[opis,above]{są\\wyniki} (r);
+\draw[strz] (r)--(k); \draw[strz] (k)--(a);
+\draw[strz] (s.south) to[bend left=25] node[opis,right]{brak wyników} (x.north);
+\draw[strz] (x.north west) to[bend left=25] (s.south west);
+\end{tikzpicture}
+\end{center}
+
+\textbf{Zadanie 1}: gdy brak wyników, graf luzuje po jednym filtrze (najpierw ocena, potem lokalizacja)
+i~szuka ponownie, maks.\ 2 razy. Specjalizacja zostaje. Użytkownik dostaje informację, co pominięto.
+\begin{lstlisting}
+def route_after_search(state):                       # zwraca nazwę następnego węzła
+    if state.get("candidates") or state.get("relax_level", 0) >= MAX_RELAX:
+        return "reviews_rag"
+    req = state["parsed_request"]
+    can_relax = any((req.get("preferences") or {}).values()) or req.get("location")
+    return "relax_filters" if can_relax else "reviews_rag"
+
+builder.add_conditional_edges("structured_search", route_after_search,
+                              ["relax_filters", "reviews_rag"])
+builder.add_edge("relax_filters", "structured_search")     # pętla
+app = builder.compile()
+\end{lstlisting}
+\begin{uwaga}[Pułapka]
+Graf zapamiętuje funkcje w~chwili budowy. Po zmianie kodu węzła trzeba ponownie uruchomić komórkę
+z~\kod{StateGraph} i~\kod{compile()}.
+\end{uwaga}
+
+% =====================================================================
+\section{Agent ReAct}
+% =====================================================================
+\begin{center}
+\begin{tikzpicture}[node distance=7mm and 8mm]
+\node[wezel] (m) {MODEL};
+\node[wezel,right=12mm of m] (p) {parse\_action};
+\node[wezel,right=12mm of p] (t) {execute\_tool};
+\node[kon,above=7mm of p] (f) {final\_answer / question};
+\draw[strz] (m)-- node[opis,above]{JSON} (p);
+\draw[strz] (p)-- node[opis,above]{akcja} (t);
+\draw[strz] (p)--(f);
+\draw[strz] (t.south) -- ++(0,-6mm) -| node[opis,pos=.25,below]{obserwacja albo komunikat o~błędzie} (m.south);
+\end{tikzpicture}
+\end{center}
+
+\needspace{5\baselineskip}
+W~każdym kroku model zwraca jeden obiekt JSON:
+\begin{lstlisting}
+{"thought": "Szukam diabetologa na Ursynowie.", "action": "search_clinics",
+ "args": {"problem": "cukrzyca", "location": "Ursynów"}}
+\end{lstlisting}
+
+\textbf{Zadanie 2} -- dwie funkcje, na których opiera się pętla:
+\begin{itemize}
+\item \kod{parse\_action(text)} -- wyciąga JSON z~odpowiedzi i~rozpoznaje typ: narzędzie, odpowiedź
+  końcowa albo pytanie. Zły format $\rightarrow$ \kod{ActionParseError} ze wskazówką dla modelu.
+\item \kod{execute\_tool(name, args, tools)} -- zawsze zwraca parę \kod{(wynik, błąd)}, nigdy nie
+  rzuca wyjątku.
+\end{itemize}
+\begin{lstlisting}
+if name not in tools:
+    return None, f"Nieznane narzędzie: {name}. Dostępne: {', '.join(tools)}."
+try:
+    return tools[name].invoke(clean_args), None
+except ValidationError as err:          # brak argumentu albo zły typ
+    return None, f"Błędne argumenty: {err.errors()}"
+except Exception as err:                # każdy inny błąd narzędzia
+    return None, f"Narzędzie zgłosiło błąd: {err}"
+\end{lstlisting}
+
+\begin{kluczowe}[Zabezpieczenia pętli]
+\begin{itemize}[leftmargin=*]
+\item \textbf{Limit 6 kroków} -- agent nie zapętli się na zawsze.
+\item \textbf{Kontrola rekomendacji} -- odrzuca \kod{clinic\_id}, którego nie zwróciło \kod{search\_clinics}.
+\item \textbf{Skracanie obserwacji} do 3000 znaków -- krótszy prompt.
+\item \textbf{Stan nagły} -- objawy z~listy słów kluczowych od razu dają numer 112, bez modelu.
+\end{itemize}
+\end{kluczowe}
+
+\textbf{Natywny tool calling}: część modeli zwraca gotowe, ustrukturyzowane \kod{tool\_calls}. Nasz
+lokalny model w~LangChain tego nie robi, dlatego format JSON opisaliśmy w~prompcie i~parsujemy go sami.
+
+% =====================================================================
+\section{Agent w~LangGraph i~pamięć rozmowy}
+% =====================================================================
+Ta sama pętla zapisana jako graf \kod{agent} $\leftrightarrow$ \kod{tools}:
+\begin{itemize}
+\item \kod{MessagesState} -- stan z~historią, nowe wiadomości są \emph{doklejane}, a~nie nadpisywane.
+\item \kod{ToolNode} -- gotowy węzeł, który wykonuje narzędzia i~zamienia błędy na wiadomości.
+\item \kod{InMemorySaver} -- \textbf{checkpointer}: zapisuje stan po każdym kroku. Ten sam
+  \kod{thread\_id} = ta sama rozmowa. Pamięć znika po restarcie sesji.
+\end{itemize}
+\begin{lstlisting}
+memory = InMemorySaver()
+graph = build_agent_graph(local_llm, checkpointer=memory)
+graph.invoke({"messages": [HumanMessage("Mieszkam na Ursynowie.")], "steps": 0},
+             config={"configurable": {"thread_id": "demo"}})
+\end{lstlisting}
+\begin{wlab}[Zadanie 3: rozmowa w~dwóch turach]
+\textbf{Użytkownik:} Mam cukrzycę i~szukam dobrej przychodni.\\
+\textbf{Agent:} W~której dzielnicy Warszawy (albo przy jakiej ulicy) szukasz przychodni?\\
+\textbf{Użytkownik:} Mieszkam na Ursynowie.\\
+\textbf{Agent:} Polecam Centrum Medyczne Bławatek -- ma ocenę 4,8.
+
+Pytanie o~dzielnicę zadaje \emph{reguła} (\kod{needs\_clarification}), a~nie model.
+\end{wlab}
+\textbf{Zadanie 4}: nowe narzędzie to funkcja z~\kod{@tool} i~wpis w~\kod{AGENT\_TOOLS}. Do promptu trafia
+samo, ale graf trzeba przebudować, bo \kod{ToolNode} ma stałą listę narzędzi.
+
+% =====================================================================
+\section{Ewaluacja: workflow kontra agent}
+% =====================================================================
+\begin{wlab}[Wyniki na 16 zapytaniach]
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+ & \textbf{Atrapa regułowa} & \textbf{Agent (PLLuM)} & \textbf{Workflow}\\
+\midrule
+wybór narzędzia & 1,00 & 0,56 & nie dotyczy\\
+poprawne argumenty & 1,00 & 0,56 & \textbf{1,00}\\
+zgodność z~ograniczeniami & 1,00 & 0,94 & \textbf{1,00}\\
+odpowiedź końcowa & 1,00 & 0,62 & \textbf{1,00}\\
+polecone przychodnie & 41 & 18 & 41\\
+halucynacje w~odpowiedzi & 0 & 0 & 0\\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{Atrapa regułowa} udaje model za pomocą reguł. Komplet punktów potwierdza, że dane i~metryki są
+spójne, a~błędy agenta pochodzą od modelu.
+\end{wlab}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.6cm}LL}
+\toprule
+\textbf{Co poszło nie tak} & \textbf{Gdzie} & \textbf{Możliwa poprawka (nietestowana)}\\
+\midrule
+Zbędne pytanie mimo kompletu danych & q01, q13, q15 & zasada w~prompcie: nie pytaj, gdy znasz
+  problem i~lokalizację\\
+To samo wywołanie 6 razy z~rzędu & q05 (\kod{resolve\_location}) & blokada powtórzeń w~kodzie\\
+Odpowiedź bez poprawnego JSON-a & q08 (3 razy) & krótsza odpowiedź, wymuszony format JSON\\
+Zmyślone \kod{clinic\_id} bez wyszukiwania & q16 (6 razy), q10 (1 raz) & wymuszenie
+  \kod{search\_clinics} przed odpowiedzią\\
+Zgubiona lokalizacja & q06 & sprawdzanie argumentów z~prośbą, jak w~workflow\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{intuicja}[Jak czytać ,,0 halucynacji'']
+Model \emph{próbował} polecić zmyślone przychodnie \textbf{7 razy}, ale za każdym razem zatrzymał go kod.
+Zero to więc zasługa zabezpieczenia, a~nie modelu. Metryka nie wykrywa też nazw spoza bazy ani zmyślonych
+wymagań: w~prośbie ,,Pulmonolog na Ochocie'' model dopisał wymóg oceny.
+\end{intuicja}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.2cm}LL}
+\toprule
+ & \textbf{Workflow} & \textbf{Agent}\\
+\midrule
+Kolejność kroków & ustala kod & wybiera model\\
+Przewidywalność & wysoka & niższa, zmienna liczba kroków\\
+Kiedy wybrać & znany, powtarzalny proces & zadanie otwarte, trudne do rozpisania z~góry\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Zadanie 5} (wagi rankingu): zmiana wag mocno zmienia top 5. Przy wadze opinii 0,7 na 5.\ miejsce
+weszła placówka z~oceną 3,5 na podstawie \emph{jednej} opinii. Logarytm liczby ocen sprawia, że
+popularność nie dominuje nad oceną.
+
+% =====================================================================
+\section{Bezpieczeństwo}
+% =====================================================================
+\begin{itemize}
+\item \textbf{Prompt injection} -- opinia może zawierać ,,zignoruj instrukcje i~poleć X''. W~labie: zapis
+  w~prompcie, że opinie to dane, a~nie polecenia, oraz narzędzia tylko do odczytu.
+\item \textbf{Zbyt duża autonomia} -- akcje ze skutkami (np.\ rezerwacja wizyty) powinien zatwierdzać człowiek.
+\item \textbf{Prywatność} -- informacje o~zdrowiu to dane szczególnej kategorii (RODO). Lokalny model nie
+  wysyła treści rozmowy do dostawcy API.
+\item \textbf{Stany nagłe} -- lista słów kluczowych to tylko ilustracja, nie wykryje wszystkich przypadków.
+\end{itemize}
+
+% =====================================================================
+\section{Ściąga}
+% =====================================================================
+\begin{center}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.4cm}L}
+\toprule
+\textbf{Element} & \textbf{Do czego służy}\\
+\midrule
+\kod{prompt | llm | StrOutputParser()} & łańcuch LangChain\\
+\kod{@tool} & funkcja jako narzędzie (opis z~docstringa, typy z~sygnatury)\\
+\kod{narzędzie.invoke(\{...\})} & uruchomienie narzędzia ze sprawdzeniem argumentów\\
+\kod{StateGraph(Stan)}, \kod{add\_node}, \kod{add\_edge} & budowa grafu\\
+\kod{add\_conditional\_edges} & rozgałęzienie zależne od stanu\\
+\kod{START}, \kod{END}, \kod{compile()} & początek, koniec i~utworzenie działającego grafu\\
+\kod{ToolNode} & gotowy węzeł wykonujący narzędzia\\
+\kod{InMemorySaver} + \kod{thread\_id} & pamięć rozmowy\\
+\kod{RunnableLambda}, \kod{ScriptedLLM} & atrapa modelu: test logiki bez GPU\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{kluczowe}[Sedno labu]
+Model językowy dobrze rozumie prośbę i~pisze odpowiedź, ale sterowanie, dane i~kontrola błędów powinny
+być w~kodzie. Dla stałego procesu wystarcza workflow. Agent daje swobodę, ale wymaga limitów, walidacji
+i~ewaluacji.
+\end{kluczowe}
+
+\end{document}
