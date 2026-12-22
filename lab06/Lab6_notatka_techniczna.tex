@@ -1,0 +1,648 @@
+% Lab 6 – CLIP: uczenie reprezentacji wizyjno-językowej — notatka techniczna (zwięzła, praktyczna)
+% Kompilacja: pdflatex Lab6_notatka_techniczna.tex (dwa razy, dla spisu treści)
+\documentclass[11pt,a4paper]{article}
+
+% ---------- język i czcionki ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[polish]{babel}
+\usepackage{microtype}
+
+% ---------- układ strony ----------
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{parskip}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Lab 6 -- CLIP: obraz + tekst we wspólnej przestrzeni}
+\fancyhead[R]{\small Notatka techniczna}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- matematyka, tabele, kolory ----------
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\definecolor{akcent}{HTML}{1F4E79}
+\definecolor{tekst}{HTML}{2E75B6}
+\definecolor{obraz}{HTML}{D35400}
+\definecolor{ok}{HTML}{1E8449}
+\definecolor{zle}{HTML}{C0392B}
+\definecolor{fu}{HTML}{6C3483}
+\definecolor{kodtlo}{HTML}{F5F7FA}
+\definecolor{kodkom}{HTML}{6A737D}
+\definecolor{kodstr}{HTML}{A31515}
+\definecolor{kodkw}{HTML}{0033B3}
+
+\usepackage[colorlinks=true,linkcolor=akcent,urlcolor=tekst]{hyperref}
+
+% ---------- ramki ----------
+\usepackage[most]{tcolorbox}
+\newtcolorbox{kluczowe}[1][Najważniejsze]{enhanced,breakable,colback=akcent!5,colframe=akcent,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{intuicja}[1][Intuicja]{enhanced,breakable,colback=tekst!5,colframe=tekst,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{uwaga}[1][Uwaga]{enhanced,breakable,colback=zle!5,colframe=zle,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{wlab}[1][Wynik z labu]{enhanced,breakable,colback=ok!5,colframe=ok,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{praktyka}[1][W praktyce]{enhanced,breakable,colback=fu!5,colframe=fu,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+
+% ---------- kod ----------
+\usepackage{listings}
+\lstdefinestyle{py}{
+  language=Python,
+  backgroundcolor=\color{kodtlo},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{kodkw}\bfseries,
+  commentstyle=\color{kodkom}\itshape,
+  stringstyle=\color{kodstr},
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{black!15},
+  framesep=4pt,
+  xleftmargin=6pt,xrightmargin=6pt,
+  columns=fullflexible,
+  keepspaces=true,
+  extendedchars=true,
+  literate={ą}{{\k{a}}}1 {ć}{{\'c}}1 {ę}{{\k{e}}}1 {ł}{{\l{}}}1 {ń}{{\'n}}1
+           {ó}{{\'o}}1 {ś}{{\'s}}1 {ź}{{\'z}}1 {ż}{{\.z}}1
+           {Ą}{{\k{A}}}1 {Ć}{{\'C}}1 {Ę}{{\k{E}}}1 {Ł}{{\L{}}}1 {Ń}{{\'N}}1
+           {Ó}{{\'O}}1 {Ś}{{\'S}}1 {Ź}{{\'Z}}1 {Ż}{{\.Z}}1 {–}{{--}}1,
+}
+\lstset{style=py}
+\newcommand{\kod}[1]{\texttt{#1}}
+
+\title{\vspace{-1.2cm}\textbf{\color{akcent}Lab 6 -- CLIP: uczenie reprezentacji wizyjno-językowej}\\[4pt]
+\large Notatka techniczna: zwięźle i~praktycznie}
+\author{Podstawy wielkich modeli językowych z zastosowaniami -- EiTI PW}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{tcolorbox}[enhanced,colback=ok!6,colframe=ok,fonttitle=\bfseries,
+  title={Na czym polegał ten lab -- w~jednym akapicie},left=8pt,right=8pt,top=6pt,bottom=6pt]
+Zbudowałem i~wytrenowałem od zera mały model \textbf{CLIP}. Ma dwa kodery: \textbf{koder obrazu}
+(ResNet50) i~\textbf{koder tekstu} (DistilBERT). Każdy zamienia swoje wejście na \textbf{wektor 256
+liczb o~długości 1} w~tej samej, \textbf{wspólnej przestrzeni}. Model uczy się tak, żeby zdjęcie
+i~pasujący do niego podpis dawały wektory leżące blisko siebie, a~niepasujące -- daleko. Potem tym
+modelem wyszukiwałem obrazy po obrazie i~po tekście, oceniłem go miarą \textbf{Recall@K}, a~na koniec
+zrobiłem \textbf{klasyfikację zero-shot} gotowym CLIP-em od OpenAI (i~dla porównania własnym).
+Dane: Flickr30k (31 tys.\ zdjęć, każde z~5 podpisami). Sprzęt: Google Colab, Tesla T4.
+\end{tcolorbox}
+
+\begin{kluczowe}[Najważniejsze do zapamiętania -- 7 punktów]
+\begin{enumerate}[leftmargin=*,label=\textbf{\arabic*.}]
+\item \textbf{Obraz $\rightarrow$ tensor} \kod{[3, 224, 224]}: skalowanie/wycinanie, piksele 0--255
+  $\rightarrow$ 0--1, potem \textbf{normalizacja} średnią i~odchyleniem z~ImageNet.
+\item \textbf{Tekst $\rightarrow$ tokeny}: tokenizator WordPiece daje \kod{input\_ids} (24 numery ze
+  słownika) i~\kod{attention\_mask} (1 = prawdziwy token, 0 = \kod{[PAD]}).
+\item \textbf{Dwa kodery}: ResNet50 daje 2048 liczb na obraz, DistilBERT 768 liczb na token --
+  bierzemy wektor tokenu \kod{[CLS]} jako wektor całego zdania.
+\item \textbf{Głowica projekcyjna} (\kod{Linear} bez biasu + normalizacja) sprowadza oba do
+  \textbf{256 liczb o~długości 1}. Wtedy iloczyn skalarny = \textbf{podobieństwo kosinusowe}.
+\item \textbf{Para (podpis, obraz) wchodzi do modelu}, a~z~wyjść dla całego wsadu $N$ par powstaje
+  \textbf{macierz podobieństw $N\times N$}: na przekątnej pary pasujące, poza nią negatywy.
+\item \textbf{Strata InfoNCE} = entropia krzyżowa po wierszach (podpis$\rightarrow$obraz) i~po kolumnach
+  (obraz$\rightarrow$podpis), uśredniona. Logity dzielimy przez \textbf{temperaturę} $\tau = 0{,}05$.
+\item \textbf{Zero-shot}: klasę opisujemy tekstem (,,a photo of a dog.''), obraz dostaje klasę
+  o~najbliższym opisie -- bez żadnego treningu klasyfikatora.
+\end{enumerate}
+\end{kluczowe}
+
+{\small\tableofcontents}
+\newpage
+
+% =====================================================================
+\section{Cały przepływ danych -- jedna para krok po kroku}
+% =====================================================================
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.2cm}LL}
+\toprule
+\textbf{Etap} & \textbf{\color{obraz}Gałąź obrazu} & \textbf{\color{tekst}Gałąź tekstu}\\
+\midrule
+Wejście & zdjęcie PIL (dowolny rozmiar) & podpis, np.\ ,,Eight people are sitting\ldots''\\
+Przygotowanie & transformacje $\rightarrow$ \kod{[3, 224, 224]}, znormalizowane & tokenizator
+  $\rightarrow$ \kod{input\_ids [24]} + \kod{attention\_mask [24]}\\
+Sieć bazowa & \textbf{ResNet50} (CNN, \kod{timm}) $\rightarrow$ \kod{[2048]} &
+  \textbf{DistilBERT} (transformer) $\rightarrow$ \kod{[24, 768]}, bierzemy \kod{[CLS]} $\rightarrow$ \kod{[768]}\\
+Głowica & \kod{ProjectionHead(2048, 256)} & \kod{ProjectionHead(768, 256)}\\
+Wyjście & \textbf{\kod{[256]}, norma 1} & \textbf{\kod{[256]}, norma 1}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Dla wsadu $N=64$ par: \kod{text\_emb} \kod{[64, 256]}, \kod{image\_emb} \kod{[64, 256]}
+$\rightarrow$ \kod{text\_emb @ image\_emb.T} = macierz \kod{[64, 64]} $\rightarrow$ strata InfoNCE
+$\rightarrow$ \kod{backward()} aktualizuje \textbf{oba} kodery i~obie głowice naraz.
+
+\begin{intuicja}[Co tu się naprawdę uczy]
+Nie ma etykiet typu ,,pies'' czy ,,samochód''. Jedynym sygnałem jest informacja, \emph{który podpis
+należy do którego zdjęcia}. Model musi więc sam odkryć, że słowo ,,dog'' w~podpisie i~kształt psa na
+zdjęciu to ,,to samo'' -- i~umieścić oba w~tym samym miejscu przestrzeni 256-wymiarowej. To jest
+\textbf{uczenie kontrastowe} (\emph{contrastive learning}): przyciągamy pary pasujące, odpychamy
+niepasujące.
+\end{intuicja}
+
+% =====================================================================
+\section{Środowisko}
+% =====================================================================
+
+\begin{itemize}
+\item \textbf{Google Colab, GPU Tesla T4} (15 GB), PyTorch 2.14 (\kod{+cu130}), \kod{transformers} 4.57,
+  \kod{datasets} 4.4, \kod{timm} 1.0, \kod{torchmetrics} 1.9.
+\item \textbf{Biblioteki}: \kod{timm} -- gotowe sieci wizyjne z~wagami (ResNet50);
+  \kod{transformers} -- DistilBERT i~CLIP; \kod{datasets} -- Flickr30k i~CIFAR-10 z~Hugging Face;
+  \kod{torchmetrics} -- średnie metryk w~pętli treningowej.
+\item \textbf{Przypięte rewizje} (\kod{revision="d775c6..."}) -- konkretny commit zbioru/modelu na HF Hub,
+  żeby wyniki były powtarzalne.
+\item \kod{FAST\_MODE=1} -- tryb testowy na CPU: 96 przykładów (strumieniowo), obrazy 128 px,
+  wsad 8, 1 epoka, mały TinyCLIP zamiast ViT-B/32.
+\end{itemize}
+
+\begin{praktyka}[Wagi na Dysku Google -- żeby nie stracić treningu]
+Dysk Colaba znika przy rozłączeniu. Przed treningiem:
+\begin{lstlisting}
+from google.colab import drive
+drive.mount('/content/drive')
+# w Config:
+checkpoint_path = "/content/drive/MyDrive/clip_lab6.pt"
+\end{lstlisting}
+Po restarcie nie trzeba trenować od nowa -- uruchamiam komórki z~definicjami klas i~wczytuję wagi:
+\begin{lstlisting}
+clip_model = CLIPModel().to(device)
+clip_model.load_state_dict(torch.load(Config.checkpoint_path, map_location=device))
+\end{lstlisting}
+\end{praktyka}
+
+% =====================================================================
+\section{Dane: Flickr30k i~klasa \kod{CLIPDataset}}
+% =====================================================================
+
+\textbf{Flickr30k}: 31\,014 zdjęć, podział \textbf{29\,000 / 1\,014 / 1\,000} (train/val/test),
+\textbf{5 podpisów} po angielsku na zdjęcie, ok.\ 4,3 GB plików parquet. Kolumny: \kod{image} (PIL),
+\kod{caption} (lista 5 napisów).
+
+\kod{CLIPDataset} łączy obraz i~podpis w~jeden przykład treningowy:
+\begin{itemize}
+\item \kod{\_\_init\_\_} -- \textbf{tokenizuje wszystkie podpisy raz} (czyta tylko kolumnę \kod{caption},
+  bez dekodowania obrazów -- szybko).
+\item \kod{\_\_getitem\_\_(idx)} -- \kod{.convert('RGB')} (obrazy szare/CMYK mają 1 lub 4 kanały
+  i~zepsułyby \kod{Normalize}), transformacje, \textbf{losowanie 1 z~5 podpisów}, zwrot słownika
+  \kod{image}, \kod{input\_ids}, \kod{attention\_mask}, \kod{caption}.
+\end{itemize}
+
+\begin{wlab}[Jeden przykład z~labu -- jak go czytać]
+\begin{lstlisting}
+caption        = 'Eight people are sitting at a table posing for a group picture.'
+input_ids      = [101, 2809, 2111, 2024, 3564, 2012, 1037, 2795, 20540, 2005,
+                  1037, 2177, 3861, 1012, 102, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+attention_mask = [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1, 0,0,0,0,0,0,0,0,0]
+image.shape    = torch.Size([3, 224, 224])
+\end{lstlisting}
+\begin{itemize}
+\item \kod{101} = \kod{[CLS]}, potem \textbf{12 słów + kropka = 13 tokenów}, \kod{102} = \kod{[SEP]},
+  dalej \kod{0} = \kod{[PAD]} do długości 24.
+\item \textbf{15 jedynek} w~masce = \kod{[CLS]} + 13 tokenów + \kod{[SEP]}; 9 zer = padding.
+\item Obraz: 3 kanały RGB $\times$ 224 $\times$ 224, po wycięciu, ewentualnym odbiciu i~normalizacji.
+\end{itemize}
+\end{wlab}
+
+% =====================================================================
+\section{Gałąź tekstu: tokenizacja, DistilBERT, \kod{[CLS]}}
+% =====================================================================
+
+\subsection{Tokenizator WordPiece}
+Tokenizator tnie zdanie na kawałki (tokeny) i~zamienia każdy na \textbf{numer ze słownika modelu}
+(ok.\ 30 tys.\ pozycji, \emph{uncased} = wszystko małymi literami).
+\begin{lstlisting}
+tokenizer = DistilBertTokenizerFast.from_pretrained("distilbert-base-uncased")
+tokens = tokenizer(caption, add_special_tokens=True,   # [CLS] na początku, [SEP] na końcu
+                   padding='max_length',                # dopełnij [PAD] do max_length
+                   truncation=True, max_length=24,      # obetnij dłuższe
+                   return_tensors='pt')
+\end{lstlisting}
+\begin{itemize}
+\item Słowo ze słownika = 1 token (\kod{"two"} $\rightarrow$ \kod{2048}, \kod{"cuckoo"} $\rightarrow$ \kod{29010}).
+\item Słowo spoza słownika rozpada się na \textbf{podsłowa} oznaczone \kod{\#\#}: w~labie
+  \kod{"wineglasses"} dało 3 tokeny, a~bezsensowne \kod{"xewrfjjasderda"} -- 7 tokenów.
+  \textbf{Nie ma ,,nieznanego słowa''} -- zawsze da się je złożyć z~kawałków.
+\end{itemize}
+
+\begin{kluczowe}[Maska atencji -- po co]
+\kod{attention\_mask} mówi mechanizmowi uwagi, \textbf{które pozycje są prawdziwym tekstem (1),
+a~które paddingiem (0)}. Padding istnieje tylko po to, żeby wszystkie podpisy we wsadzie miały tę samą
+długość (24) i~dało się je złożyć w~jeden tensor. Bez maski tokeny \kod{[PAD]} brałyby udział
+w~atencji i~,,zaśmiecały'' wektor zdania -- ten sam podpis dawałby inny wynik zależnie od ilości
+dopełnienia.
+\end{kluczowe}
+
+\subsection{DistilBERT -- transformer typu \emph{encoder-only}}
+\begin{itemize}
+\item \textbf{Co to}: mniejsza wersja BERT, wytrenowana przez \textbf{destylację wiedzy} (uczeń naśladuje
+  duży model-nauczyciel). 6 warstw transformera, wektory 768-wymiarowe, \textbf{66 mln parametrów}.
+\item \textbf{Encoder-only, dwukierunkowy}: każdy token ,,widzi'' wszystkie pozostałe (w~lewo i~w~prawo)
+  dzięki \textbf{mechanizmowi uwagi} (\emph{self-attention}). Nie generuje tekstu -- tylko zamienia go na
+  wektory (w~odróżnieniu od dekoderów typu GPT/PLLuM z~lab05, które patrzą tylko wstecz).
+\item \textbf{Wyjście}: \kod{last\_hidden\_state} \kod{[batch, 24, 768]} -- wektor dla \emph{każdego} tokenu.
+\end{itemize}
+
+\begin{kluczowe}[Token \kod{[CLS]} = wektor całego zdania]
+\kod{[CLS]} stoi na pozycji 0, ale \textbf{nie oznacza żadnego słowa}. Przez atencję ,,słucha''
+wszystkich tokenów, więc jego wektor staje się podsumowaniem całego zdania (jak sekretarz na zebraniu).
+\begin{lstlisting}
+x = self.backbone(input_ids=input_ids, attention_mask=attention_mask)
+x = x.last_hidden_state[:, 0, :]     # [batch, 24, 768] -> [batch, 768]  (pozycja 0 = [CLS])
+x = self.projection(x)               # [batch, 768] -> [batch, 256]
+\end{lstlisting}
+Samo położenie nie wystarcza: \textbf{dopiero trening CLIP} (dostrajanie DistilBERT) uczy model
+upychać w~\kod{[CLS]} to, co potrzebne do dopasowania podpisu do obrazu.
+\end{kluczowe}
+
+% =====================================================================
+\section{Gałąź obrazu: transformacje i~ResNet50}
+% =====================================================================
+
+\subsection{Transformacje (\kod{torchvision.transforms.v2})}
+\begin{center}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.2cm}L}
+\toprule
+\textbf{Krok} & \textbf{Po co}\\
+\midrule
+\kod{ToImage()} & PIL $\rightarrow$ tensor \kod{[3, H, W]} (typ \kod{tv\_tensors.Image})\\
+\kod{RandomResizedCrop(224,} \kod{scale=(0.5,1.0))} \textit{(train)} & losowy wycinek 50--100\% obrazu
+  $\rightarrow$ 224$\times$224; nie mniej niż 50\%, żeby nie zgubić obiektu z~podpisu\\
+\kod{RandomHorizontalFlip(p=0.5)} \textit{(train)} & odbicie lustrzane w~połowie przypadków\\
+\kod{Resize(224)} + \kod{CenterCrop(224)} \textit{(val/test)} & krótszy bok do 224, środek -- bez
+  losowości i~bez zniekształcenia proporcji\\
+\kod{ToDtype(float32, scale=True)} & piksele 0--255 $\rightarrow$ 0,0--1,0\\
+\kod{Normalize(mean=[.485,.456,.406],} \kod{std=[.229,.224,.225])} & $(x-\mu)/\sigma$ dla każdego kanału
+  -- \textbf{statystyki ImageNet}, na którym trenowano ResNet50\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{kluczowe}[Augmentacja -- dwa poziomy]
+\textbf{Obraz}: losowe wycinanie i~odbicia (inna wersja zdjęcia w~każdej epoce). \textbf{Tekst}:
+losowanie 1 z~5 podpisów w~\kod{\_\_getitem\_\_}. Oba utrudniają zapamiętanie danych na pamięć.
+Na walidacji/teście -- \textbf{zero losowości}, żeby wyniki były powtarzalne.
+\end{kluczowe}
+
+\begin{uwaga}[Normalizacja musi pasować do sieci]
+Sieć pretrenowana ,,przyzwyczaiła się'' do danych znormalizowanych konkretnymi $\mu$, $\sigma$.
+Inna normalizacja (albo jej brak) = inny rozkład wejścia = gorsze cechy. Tak samo przy inferencji:
+obraz z~internetu też musi przejść przez \kod{get\_image\_transforms('test')}.
+\end{uwaga}
+
+\subsection{ResNet50 z~\kod{timm}}
+\begin{lstlisting}
+self.backbone = timm.create_model('resnet50', pretrained=True, num_classes=0)
+self.embedding_dim = self.backbone.feature_info[-1]['num_chs']   # 2048
+\end{lstlisting}
+\begin{itemize}
+\item \textbf{Sieć konwolucyjna (CNN)}, nie transformer, pretrenowana na ImageNet (1000 klas).
+\item \kod{num\_classes=0} \textbf{usuwa ostatnią warstwę klasyfikacyjną} -- zamiast klasy dostajemy
+  \textbf{wektor cech 2048 liczb} (po \emph{global average pooling}). Ok.\ 23,5 mln parametrów.
+\item \kod{forward}: \kod{[B, 3, 224, 224]} $\rightarrow$ backbone $\rightarrow$ \kod{[B, 2048]}
+  $\rightarrow$ głowica $\rightarrow$ \kod{[B, 256]}.
+\end{itemize}
+
+% =====================================================================
+\section{Głowica projekcyjna i~wspólna przestrzeń}
+% =====================================================================
+\begin{lstlisting}
+class ProjectionHead(nn.Module):
+  def __init__(self, embedding_dim, projection_dim):
+    super().__init__()
+    self.projection_dim = projection_dim
+    self.projection = nn.Linear(embedding_dim, projection_dim, bias=False)  # y = x A^T
+  def forward(self, x):
+    y = self.projection(x)
+    return F.normalize(y, p=2, dim=-1)       # każdy wiersz dzielony przez swoją normę L2
+\end{lstlisting}
+
+\begin{kluczowe}[Dlaczego normalizacja do długości 1]
+\begin{itemize}[leftmargin=*]
+\item Dla $\|t\|=\|v\|=1$: \textbf{$t^\top v = \cos\angle(t,v)$} -- iloczyn skalarny to od razu
+  podobieństwo kosinusowe z~zakresu $[-1, 1]$. Liczy się tylko kierunek wektora.
+\item Bez normalizacji model mógłby ,,oszukiwać'' -- zmniejszać stratę, po prostu wydłużając wektory.
+\item Skalą logitów steruje wtedy \textbf{tylko temperatura}.
+\end{itemize}
+\end{kluczowe}
+
+Wymiary w~labie: tekst 768 $\rightarrow$ 256, obraz 2048 $\rightarrow$ 256. Głowica tekstu ma
+$768\cdot256 = 196\,608$ parametrów, obrazu $2048\cdot256 = 524\,288$. Cały model:
+\textbf{90,6 mln parametrów, wszystkie trenowane} (DistilBERT 66,6 mln + ResNet50 24,0 mln z~głowicami).
+
+% =====================================================================
+\section{Strata kontrastowa InfoNCE}
+% =====================================================================
+
+\[
+\mathcal{L} = -\frac{1}{2N}\sum_{i=1}^{N}\left[\log\frac{e^{s_{ii}/\tau}}{\sum_{j} e^{s_{ij}/\tau}}
+ + \log\frac{e^{s_{ii}/\tau}}{\sum_{j} e^{s_{ji}/\tau}}\right],\qquad s_{ij} = t_i^\top v_j
+\]
+
+\begin{lstlisting}
+labels = torch.arange(n, device=text_embeddings.device)            # [0, 1, ..., n-1]
+logits = (text_embeddings @ image_embeddings.T) / Config.temperature  # [n, n]: wiersz=podpis, kolumna=obraz
+loss_t = F.cross_entropy(logits, labels)     # podpis -> obraz (po wierszach)
+loss_i = F.cross_entropy(logits.T, labels)   # obraz -> podpis (po kolumnach)
+loss   = (loss_t + loss_i) / 2               # strata symetryczna
+\end{lstlisting}
+
+\begin{intuicja}[Strata jako klasyfikacja ,,który z~$N$'']
+Każdy wiersz macierzy to podpis, a~jego $N$ wartości to ,,oceny'' wszystkich obrazów we wsadzie.
+\kod{cross\_entropy} traktuje to jak klasyfikację do $N$ klas, gdzie \textbf{poprawna klasa wiersza
+$i$ to $i$} -- stąd \kod{labels = arange(n)}. Poprawne odpowiedzi leżą zawsze \textbf{na przekątnej}.
+Przy wsadzie 64 każdy przykład ma \textbf{1 pozytyw i~63 negatywy} -- pozostałe pary z~wsadu.
+\end{intuicja}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm}L}
+\toprule
+\textbf{Element} & \textbf{Co warto wiedzieć}\\
+\midrule
+Temperatura $\tau=0{,}05$ & dzielenie przez $\tau$ = mnożenie przez 20: zakres $[-1,1]\rightarrow[-20,20]$.
+  Bez tego softmax byłby prawie płaski. \textbf{Mniejsze $\tau$} = ostrzejszy softmax, mocniejsza kara
+  za błędy, niestabilne gradienty. W~oryginalnym CLIP $\tau$ jest \textbf{uczone} (start 0,07, $1/\tau\le100$).\\
+Symetria & dwa kierunki, bo model ma wyszukiwać w~obie strony; przy jednym kierunku drugi uczyłby się
+  tylko pośrednio (ryzyko ,,hubów'' -- obrazów przyciągających wiele podpisów).\\
+Strata ,,na ślepo'' & gdy wszystkie wektory identyczne: $\mathcal{L}=\ln N$ (dla $N=64$: 4,16).\\
+Strata w~fp32 & logity liczone poza \kod{autocast} (\kod{.float()}) -- dzielenie przez małe $\tau$
+  w~fp16 traci precyzję.\\
+\kod{calc\_metrics} & trafność w~obrębie wsadu: \kod{argmax(dim=1)} (txt2img), \kod{argmax(dim=0)}
+  (img2txt). Poziom losowy $1/N$ -- \textbf{zależy od rozmiaru wsadu}, nieporównywalna z~literaturą.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% =====================================================================
+\section{Trening}
+% =====================================================================
+
+\subsection{Konfiguracja}
+\begin{center}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm}L}
+\toprule
+\textbf{Parametr} & \textbf{Wartość i~sens}\\
+\midrule
+\kod{batch\_size}, \kod{num\_epochs} & 64, 3 $\rightarrow$ 454 kroki na epokę\\
+\kod{num\_workers=2}, \kod{pin\_memory}, \kod{persistent\_workers} & 2 procesy dekodują JPEG i~augmentują
+  (Colab ma 2 vCPU); przypięta pamięć przyspiesza kopiowanie CPU$\rightarrow$GPU; procesy nie są
+  tworzone od nowa co epokę\\
+Optymalizator & \kod{AdamW}, \textbf{osobna stopa uczenia dla każdej części}\\
+\quad DistilBERT & \kod{1e-5} -- najmniejsza, bo model już dobry; nie chcemy go ,,zepsuć''\\
+\quad ResNet50 & \kod{1e-4}\\
+\quad głowice & \kod{1e-3} + \kod{weight\_decay=1e-4} -- nowe, losowe wagi, muszą się szybko nauczyć\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{lstlisting}
+params = [
+  {"params": clip_model.text_encoder.backbone.parameters(),    "lr": 1e-5},
+  {"params": clip_model.image_encoder.backbone.parameters(),   "lr": 1e-4},
+  {"params": clip_model.text_encoder.projection.parameters(),  "lr": 1e-3, "weight_decay": 1e-4},
+  {"params": clip_model.image_encoder.projection.parameters(), "lr": 1e-3, "weight_decay": 1e-4},
+]
+optimizer = torch.optim.AdamW(params, weight_decay=0.)
+\end{lstlisting}
+
+\subsection{Mieszana precyzja (AMP)}
+\begin{lstlisting}
+scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+with torch.autocast(device_type="cuda", dtype=torch.float16):
+    text_emb, image_emb = clip_model(batch)                    # forward w fp16
+loss, t2i, i2t = CLIP_loss(text_emb.float(), image_emb.float())  # strata w fp32
+optimizer.zero_grad()
+scaler.scale(loss).backward()    # skalowanie straty: małe gradienty nie zerują się w fp16
+scaler.step(optimizer)
+scaler.update()
+\end{lstlisting}
+\textbf{fp16} = szybsze obliczenia na rdzeniach Tensor T4 i~mniej pamięci na aktywacje.
+\textbf{GradScaler} mnoży stratę przed \kod{backward}, a~przed krokiem dzieli gradienty z~powrotem
+(i~pomija krok, gdy wyjdzie \kod{inf}/\kod{NaN}).
+
+\begin{wlab}[Przebieg treningu (T4, ok.\ 3:50 na epokę, ok.\ 2 it/s, razem ok.\ 12 min)]
+\begin{center}
+\begin{tabular}{cccc}
+\toprule
+\textbf{Epoka} & \textbf{strata train} & \textbf{strata val} & \textbf{acc val (txt2img / img2txt)}\\
+\midrule
+1 & 1,859 & 1,421 & 0,567 / 0,576\\
+2 & 1,141 & 1,268 & 0,626 / 0,624\\
+3 & 0,902 & 1,124 & \textbf{0,668 / 0,668}\\
+\bottomrule
+\end{tabular}
+\end{center}
+Obie straty spadają (dla porównania ,,na ślepo'' $\ln 64 = 4{,}16$). Trafność 0,67 przy losowym
+$1/64 = 0{,}016$. Strata train $<$ val -- lekka przewaga na danych treningowych, ale val wciąż spada,
+więc \textbf{bez przeuczenia}. Po treningu i~\kod{gc.collect()} + \kod{torch.cuda.empty\_cache()}
+na GPU zostało 0,70 GiB.
+\end{wlab}
+
+% =====================================================================
+\section{Użycie modelu: podobieństwo, wyszukiwanie, Recall@K}
+% =====================================================================
+
+\begin{kluczowe}[Zasady inferencji]
+\begin{itemize}[leftmargin=*]
+\item \kod{model.eval()} -- tryb ewaluacji (np.\ BatchNorm w~ResNet używa zapamiętanych statystyk).
+\item \kod{with torch.no\_grad():} / \kod{@torch.no\_grad()} -- bez gradientów: szybciej, mniej pamięci.
+\item Model przyjmuje \textbf{wsady} -- pojedynczy przykład: \kod{unsqueeze(0)} (\kod{[3,224,224]}
+  $\rightarrow$ \kod{[1,3,224,224]}), a~wynik: \kod{squeeze(0)}.
+\item Jedna modalność $\rightarrow$ jeden koder: \kod{clip\_model.image\_encoder(...)} albo
+  \kod{clip\_model.text\_encoder(...)}. \kod{clip\_model(batch)} zwraca \textbf{(tekst, obraz)} -- w~tej kolejności!
+\end{itemize}
+\end{kluczowe}
+
+\subsection{Podobieństwo dwóch par}
+\begin{lstlisting}
+with torch.no_grad():
+  text1, image1 = clip_model(b1)        # [1, 256] każdy
+  text2, image2 = clip_model(b2)
+sim11 = (image1 @ text1.T).item()       # [1,256] @ [256,1] -> [1,1] -> float
+\end{lstlisting}
+\begin{wlab}
+Pasujące: \textbf{0,425} i~\textbf{0,611}; niepasujące: 0,024 i~$-0{,}200$. Model poprawnie dopasował obie pary.
+\end{wlab}
+
+\subsection{Wyszukiwanie najbliższych sąsiadów}
+\begin{lstlisting}
+# raz: wektory wszystkich obrazów zbioru testowego -> macierz [1000, 256]
+embeddings[ndx] = model.image_encoder(batch['image']).squeeze(0)
+
+def find_nn(query_embedding, dataset_embeddings, k):
+    sim = dataset_embeddings @ query_embedding   # [1000, 256] @ [256] -> [1000]
+    top = torch.topk(sim, k)                     # k największych, malejąco
+    return top.indices.tolist(), top.values.tolist()
+\end{lstlisting}
+\textbf{Wyszukiwarka semantyczna}: wektory bazy liczymy \emph{raz}, każde zapytanie to jedno mnożenie
+macierzy + \kod{topk}. Zapytanie może być obrazem (\kod{image\_encoder}) albo tekstem
+(\kod{text\_encoder}, tokenizacja \emph{dokładnie} jak w~\kod{CLIPDataset}).
+
+\begin{wlab}
+\begin{itemize}[leftmargin=*]
+\item Obraz $\rightarrow$ obrazy (zdjęcie dwóch psów z~internetu): top-1 = psy goniące piłkę (0,762),
+  top-2 = pies biegnący po trawie (0,681).
+\item Tekst ,,a man and a red car'' $\rightarrow$ obrazy: top-1 = mechanicy przy czerwono-białym
+  bolidzie (0,763), top-2 = mężczyzna naprawiający samochód (0,673).
+\item Test: obraz szukany w~bazie zawierającej jego samego $\rightarrow$ pierwszy wynik to on, sim = 1,0.
+\end{itemize}
+\end{wlab}
+
+\subsection{Recall@K na całym zbiorze testowym}
+\begin{itemize}
+\item \textbf{txt2img R@K} -- odsetek podpisów (5000), dla których właściwy obraz jest w~top-$K$ spośród 1000.
+\item \textbf{img2txt R@K} -- odsetek obrazów (1000), dla których \textbf{co najmniej jeden} z~ich
+  5 podpisów jest w~top-$K$ spośród 5000.
+\item \kod{caption\_to\_image} \kod{[5000]} -- indeks obrazu dla każdego podpisu (\kod{0,0,0,0,0,1,1,\ldots}).
+\end{itemize}
+\begin{lstlisting}
+sim = text_embeddings @ image_embeddings.T                          # [5000, 1000]
+top_images = sim.topk(max_k, dim=1).indices                         # [5000, K]
+hits_t2i = top_images == caption_to_image.unsqueeze(1)              # broadcasting -> [5000, K]
+top_captions = sim.T.topk(max_k, dim=1).indices                     # [1000, K]
+hits_i2t = caption_to_image[top_captions] == torch.arange(n_images).unsqueeze(1)
+for k in ks:
+    results[f"txt2img_R@{k}"] = hits_t2i[:, :k].any(dim=1).float().mean().item()
+    results[f"img2txt_R@{k}"] = hits_i2t[:, :k].any(dim=1).float().mean().item()
+\end{lstlisting}
+
+\begin{wlab}[Recall@K (1000 obrazów $\times$ 5000 podpisów)]
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+& \textbf{R@1} & \textbf{R@5} & \textbf{R@10}\\
+\midrule
+txt2img & 0,285 & 0,592 & 0,706\\
+img2txt & 0,367 & 0,651 & 0,778\\
+\midrule
+CLIP ViT-L/14@336px (bez dostrajania) & 0,687 / 0,880 & -- & --\\
+\bottomrule
+\end{tabular}
+\end{center}
+Losowo R@1 = 0,001. \textbf{img2txt $>$ txt2img}, bo obraz ma 5 szans (5 podpisów), podpis tylko jedną.
+Duży CLIP: 400 mln par, dni treningu na setkach GPU -- my: 29 tys.\ par, 12 minut na jednym T4.
+\end{wlab}
+
+% =====================================================================
+\section{Klasyfikacja zero-shot}
+% =====================================================================
+
+\textbf{Model}: \kod{openai/clip-vit-base-patch32} -- koder obrazu to \textbf{Vision Transformer}
+(obraz 224$\times$224 cięty na łaty 32$\times$32 = 49 ,,tokenów''), wektory \textbf{512-wymiarowe}.
+\kod{CLIPProcessor} = tokenizator + przetwarzanie obrazów w~jednym. \textbf{Dane}: 1000 obrazów
+testowych CIFAR-10 (10 klas, 32$\times$32 px, skalowane do 224).
+
+\begin{lstlisting}
+# prompt ensembling: e = [n_klas, n_szablonów, d] -> jeden wektor na klasę
+class_embeddings = F.normalize(e.mean(dim=1), dim=-1)
+
+# klasyfikacja: klasa o największym podobieństwie kosinusowym
+class_emb = class_text_embeddings(classes, templates)   # [10, 512]
+preds = (image_embeddings @ class_emb.T).argmax(dim=1)  # [1000, 10] -> [1000]
+accuracy = (preds == labels).float().mean().item()
+\end{lstlisting}
+\textbf{Ponowna normalizacja} po uśrednieniu jest konieczna -- średnia wektorów o~długości 1 jest
+krótsza niż 1.
+
+\begin{wlab}[Trafność zero-shot na CIFAR-10 (1000 obrazów, losowo 0,10)]
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Szablony} & \textbf{CLIP ViT-B/32} & \textbf{nasz CLIP}\\
+\midrule
+(a) sama nazwa klasy \kod{"\{\}"} & 0,876 & 0,301\\
+(b) \kod{"a photo of a \{\}."} & 0,895 & 0,309\\
+(c) ensemble 8 szablonów (\kod{blurry}, \kod{pixelated}, \ldots) & \textbf{0,912} & 0,315\\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}[leftmargin=*]
+\item Najwięcej na szablonie zyskuje \textbf{airplane} (0,76 $\rightarrow$ 0,91; bez szablonu mylony
+  z~bird i~ship) i~\textbf{frog} (0,77 $\rightarrow$ 0,82; mylony z~bird). \textbf{deer} jedyny traci
+  na (b) (0,80 $\rightarrow$ 0,71; mylony z~horse). horse/ship/truck $\approx$ 1,0 niezależnie od szablonu.
+\item Różnica (b)--(c) = 1,7 p.p., a~błąd standardowy przy 1000 obrazach $\approx$ 0,95 p.p.
+  -- \textbf{wyniki na granicy istotności}.
+\item Nasz model: 3$\times$ lepiej niż losowo, ale 3$\times$ gorzej niż CLIP: mało danych
+  i~\textbf{przesunięcie domeny} (Flickr30k = ludzie w~codziennych scenach, CIFAR = zwierzęta
+  i~pojazdy w~32 px).
+\end{itemize}
+\end{wlab}
+
+\begin{intuicja}[Dlaczego szablon pomaga]
+CLIP uczył się na \emph{zdaniach}, nie pojedynczych słowach -- ,,a photo of a dog.'' bardziej
+przypomina dane treningowe niż ,,dog''. Ensemble uśrednia szum konkretnego sformułowania, a~opisy
+,,blurry/low resolution'' pasują do tego, jak naprawdę wyglądają obrazki CIFAR.
+\end{intuicja}
+
+% =====================================================================
+\section{Problemy, które się pojawiły}
+% =====================================================================
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm}L}
+\toprule
+\textbf{Objaw} & \textbf{Przyczyna i~rozwiązanie}\\
+\midrule
+Lokalnie (Windows, RTX 4050): \kod{AssertionError: Brak GPU} & \kod{\%pip install timm} dociągnął
+  \kod{torch} z~PyPI -- na Windows to wersja \textbf{tylko CPU}. Naprawa: restart kernela,
+  \kod{\%pip uninstall -y torch torchvision}, \kod{\%pip install torch torchvision} \kod{--index-url} \url{https://download.pytorch.org/whl/cu126}. Ostatecznie lab zrobiony na Colabie.\\
+Lokalnie: 6 GB VRAM & ResNet50 + DistilBERT, wsad 64, 224 px -- ryzyko OOM; trzeba by zmniejszyć wsad
+  (a~mniejszy wsad = mniej negatywów = inna strata). Na Windows w~Jupyterze także \kod{num\_workers=0}.\\
+Colab: czerwony \kod{ERROR: pip's dependency resolver\ldots} & konflikt wersji z~preinstalowanymi
+  paczkami (\kod{diffusers}, \kod{gradio}, \kod{gcsfs}), których lab nie używa -- \textbf{do zignorowania}.\\
+VS Code: \kod{Could not render content for} \kod{'application/vnd.jupyter.} \kod{widget-view+json'} oraz paski ,,0\%''
+  & paski postępu HF zapisane jako widżety (bez stanu). Usunięcie wyjść-widżetów i~\kod{metadata.widgets}
+  z~pliku \kod{.ipynb} -- naprawia też błąd \kod{'state' key missing} na GitHubie.\\
+Rozłączenie Colaba & wagi zapisane na Dysku Google (\kod{drive.mount}) -- wczytanie zamiast treningu.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% =====================================================================
+\section{Ściąga: kształty tensorów}
+% =====================================================================
+\begin{center}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{ll}
+\toprule
+\textbf{Tensor} & \textbf{Kształt}\\
+\midrule
+obraz po transformacjach / wsad & \kod{[3, 224, 224]} / \kod{[64, 3, 224, 224]}\\
+\kod{input\_ids}, \kod{attention\_mask} (wsad) & \kod{[64, 24]}\\
+\kod{last\_hidden\_state} DistilBERT & \kod{[64, 24, 768]}\\
+wektor \kod{[CLS]} & \kod{[64, 768]}\\
+wyjście ResNet50 (\kod{num\_classes=0}) & \kod{[64, 2048]}\\
+\kod{text\_emb}, \kod{image\_emb} po głowicach & \kod{[64, 256]}, norma 1\\
+logity w~stracie & \kod{[64, 64]}\\
+baza obrazów testowych / podpisów & \kod{[1000, 256]} / \kod{[5000, 256]}\\
+macierz podobieństw w~Recall@K & \kod{[5000, 1000]}\\
+CLIP ViT-B/32: obrazy CIFAR / klasy & \kod{[1000, 512]} / \kod{[10, 512]}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{kluczowe}[Sedno labu w~trzech zdaniach]
+Dwa różne kodery (CNN dla obrazu, transformer dla tekstu) z~małymi głowicami liniowymi rzutują obraz
+i~tekst do wspólnej przestrzeni wektorów o~długości 1. Strata kontrastowa na macierzy podobieństw
+$N\times N$ uczy je, że pary pasujące mają leżeć blisko, a~pozostałe z~wsadu -- daleko. Dzięki temu
+wyszukiwanie obrazów po tekście, obrazie czy klasyfikacja nowych klas to tylko mnożenie macierzy
+i~\kod{argmax}/\kod{topk}.
+\end{kluczowe}
+
+\end{document}
