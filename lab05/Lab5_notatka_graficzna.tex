@@ -1,0 +1,803 @@
+% Lab 5 – RAG 2: generator — notatka graficzna (ciemny motyw, infografiki)
+% Kompilacja: pdflatex Lab5_notatka_graficzna.tex
+\documentclass[10pt,a4paper,landscape]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[sfdefault,lining]{FiraSans}
+\usepackage[scale=0.92]{FiraMono}
+\usepackage[polish]{babel}
+\usepackage{microtype}
+\usepackage[a4paper,landscape,margin=1.1cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage[table]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc,backgrounds,decorations.pathreplacing}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+% ---------- paleta (ciemny motyw) ----------
+\definecolor{bg}{HTML}{0D1117}
+\definecolor{card}{HTML}{161B22}
+\definecolor{brd}{HTML}{30363D}
+\definecolor{fg}{HTML}{E6EDF3}
+\definecolor{muted}{HTML}{8B949E}
+\definecolor{fio}{HTML}{A78BFA}   % wejście / embeddingi / prompt
+\definecolor{nie}{HTML}{60A5FA}   % retriever / bloki transformera
+\definecolor{zie}{HTML}{4ADE80}   % dobrze / trafne / norm
+\definecolor{cya}{HTML}{22D3EE}   % wyjście
+\definecolor{pom}{HTML}{FB923C}   % generator / akcent
+\definecolor{zol}{HTML}{FACC15}   % podświetlenie
+\definecolor{cze}{HTML}{F87171}   % błąd / CPU / OOM
+
+\pagecolor{bg}
+\color{fg}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+
+\newcommand{\kod}[1]{\texttt{#1}}
+\newcommand{\mut}[1]{\textcolor{muted}{#1}}
+
+% nagłówek strony-infografiki
+\newcommand{\strona}[2]{%
+  \begin{center}
+  {\fontsize{19}{23}\selectfont\bfseries #1}\\[4pt]
+  {\small\mut{#2}}
+  \end{center}\vspace{-2pt}}
+
+\tikzset{
+  karta/.style={draw=brd,fill=card,rounded corners=6pt,line width=0.6pt},
+  wez/.style={draw=#1,fill=#1!14!card,rounded corners=3pt,line width=0.8pt,
+              text=fg,font=\scriptsize\ttfamily,inner sep=3pt,minimum height=5.5mm,align=center},
+  wez/.default=nie,
+  tyt/.style={font=\bfseries\small,text=fg,align=center},
+  pod/.style={font=\scriptsize,text=muted,align=center},
+  ksz/.style={font=\scriptsize\ttfamily,text=muted,align=center},
+  strz/.style={-{Stealth[length=2.2mm]},line width=0.7pt,draw=#1},
+  strz/.default=muted,
+  luk/.style={-{Stealth[length=2.4mm]},line width=0.9pt,draw=pom},
+  nawias/.style={decorate,decoration={brace,amplitude=4pt},line width=0.8pt,draw=#1},
+}
+
+\pgfplotsset{ciemny/.style={
+  axis line style={muted}, tick style={muted},
+  every tick label/.append style={text=muted,font=\scriptsize},
+  label style={text=muted,font=\scriptsize},
+  title style={text=fg,font=\small\bfseries},
+  legend style={fill=card,draw=brd,text=fg,font=\scriptsize},
+  nodes near coords style={text=fg,font=\scriptsize},
+}}
+
+% karta z tekstem
+\newcommand{\notka}[3]{% kolor, treść, szerokość
+  \begin{tikzpicture}
+    \node[draw=#1,fill=#1!8!card,rounded corners=6pt,line width=0.8pt,text width=#3,
+          inner sep=8pt,text=fg,font=\small,align=left] {#2};
+  \end{tikzpicture}}
+
+\begin{document}
+
+% =====================================================================
+% STRONA 1 – okładka
+% =====================================================================
+\vspace*{0.4cm}
+\begin{center}
+{\fontsize{30}{36}\selectfont\bfseries Lab 5 -- RAG 2: generator}\\[8pt]
+{\large\mut{notatka graficzna \textperiodcentered{} jak działa każdy element labu \textperiodcentered{} wyniki z~Colab, Tesla T4, PLLuM-8B-instruct w~4-bit}}
+\end{center}
+\vspace{0.4cm}
+
+\begin{center}
+\begin{tikzpicture}
+  \node[draw=zie,fill=zie!8!card,rounded corners=8pt,line width=0.9pt,text width=24.5cm,inner sep=12pt,
+        text=fg,font=\normalsize,align=left] (box) {%
+  {\bfseries\textcolor{zie}{Na czym praktycznie polegał ten lab}}\\[5pt]
+  W~labie 4 zbudowaliśmy wyszukiwarkę, która dla pytania znajduje kilka pasujących fragmentów tekstu.
+  W~labie 5 \textbf{dołożyliśmy do niej model językowy} (polski PLLuM-8B): dostaje pytanie i~znalezione
+  fragmenty, pisze odpowiedź własnymi słowami i~wskazuje numerami \kod{[1]}, \kod{[2]}, z~którego fragmentu
+  wziął informację, a~gdy odpowiedzi w~nich nie ma -- ma napisać ,,Nie udało mi się odnaleźć odpowiedzi
+  na pytanie''. Bazą wiedzy było FAQ Allegro, w~którym wiadomo, który fragment jest poprawną odpowiedzią
+  na które pytanie, więc dało się \textbf{automatycznie sprawdzić}, czy model cytuje właściwe źródło
+  i~czy odmawia wtedy, kiedy powinien. W~praktyce: napisałem funkcje budujące prompt, wyciągające
+  cytowania i~wykrywające odmowę oraz liczące metryki, a~potem testowałem model na różnych zestawach
+  dokumentów (więcej/mniej, inna kolejność, bez poprawnego, z~,,podpuchą''). W~drugiej części
+  sprawdziłem, jak model działa od środka na GPU: ile zajmuje pamięci z~kwantyzacją i~bez niej, jak
+  generować odpowiedź bez gotowego \kod{pipeline} i~która implementacja atencji jest szybsza.};
+\end{tikzpicture}
+\end{center}
+\vspace{0.3cm}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \tikzset{z/.style={draw=#1,fill=#1!12!card,rounded corners=5pt,line width=0.8pt,text=fg,
+           minimum width=4.9cm,minimum height=1.5cm,align=center,font=\small}}
+  \node[tyt,text=pom] at (5.2,2.1) {Część A -- RAG \mut{(zad.\ 1--5, 7 pkt)}};
+  \node[z=pom] (z1) at (0,1) {\textbf{1} \textperiodcentered{} szablon prompta\\\mut{\scriptsize Jinja, role system/user}};
+  \node[z=pom] (z2) at (5.2,1) {\textbf{2} \textperiodcentered{} cytowania i~odmowy\\\mut{\scriptsize regex na odpowiedzi modelu}};
+  \node[z=pom] (z3) at (10.4,1) {\textbf{3} \textperiodcentered{} metryki generatora\\\mut{\scriptsize precyzja, pełność, F1}};
+  \node[z=zie] (z4) at (2.6,-0.9) {\textbf{4} \textperiodcentered{} eksperymenty z~kontekstem\\\mut{\scriptsize top-k, kolejność, dystraktor}};
+  \node[z=zie] (z5) at (7.8,-0.9) {\textbf{5} \textperiodcentered{} ewaluacja generatora\\\mut{\scriptsize 30 + 5 pytań, odmowy}};
+  \draw[strz=pom] (z1)--(z2); \draw[strz=pom] (z2)--(z3);
+  \node[tyt,text=fio] at (18.8,2.1) {Część B -- \kod{transformers} \mut{(zad.\ 6--8, 3 pkt)}};
+  \node[z=fio] (z6) at (18.8,1) {\textbf{6} \textperiodcentered{} chat vs instruct, \kod{device\_map}\\\mut{\scriptsize kwantyzacja, offload, OOM}};
+  \node[z=fio] (z7) at (16.2,-0.9) {\textbf{7} \textperiodcentered{} generacja bez \kod{pipeline}\\\mut{\scriptsize \kod{apply\_chat\_template} + \kod{generate}}};
+  \node[z=fio] (z8) at (21.4,-0.9) {\textbf{8} \textperiodcentered{} atencja \kod{eager} vs \kod{sdpa}\\\mut{\scriptsize czas i~pamięć}};
+  \draw[strz=fio] (z6)--(z7); \draw[strz=fio] (z7)--(z8);
+\end{tikzpicture}
+\end{center}
+
+\vfill
+\begin{center}
+\mut{\small Szczegóły techniczne, kod i~pułapki: \emph{Lab5\_notatka\_techniczna.pdf}}
+\end{center}
+\newpage
+
+% =====================================================================
+% STRONA 2 – pełny potok RAG
+% =====================================================================
+\strona{Pełny potok RAG: od pytania do ocenionej odpowiedzi}
+{trzy kroki \kod{search} $\to$ \kod{build\_messages} $\to$ \kod{generate}, a~potem ocena odpowiedzi \textperiodcentered{} przykład: ,,Jak odebrać paszport?''}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \foreach \x/\n in {0/a,4.0/b,8.0/c,12.0/d,16.0/e,20.0/f,24.0/g} {
+    \node[karta,minimum width=3.4cm,minimum height=8.2cm] (k\n) at (\x,0.9) {};
+  }
+  \node[tyt] at (0,4.55) {Pytanie};      \node[pod] at (0,4.15) {tekst użytkownika};
+  \node[tyt] at (4,4.55) {Retriever};    \node[pod] at (4,4.15) {\kod{search(q, top\_n=k)}};
+  \node[tyt] at (8,4.55) {Prompt};       \node[pod] at (8,4.15) {zad.\ 1 \textperiodcentered{} Jinja};
+  \node[tyt] at (12,4.55) {Szablon czatu}; \node[pod] at (12,4.15) {\kod{apply\_chat\_template}};
+  \node[tyt] at (16,4.55) {LLM};         \node[pod] at (16,4.15) {PLLuM-8B, 4-bit};
+  \node[tyt] at (20,4.55) {Odpowiedź};   \node[pod] at (20,4.15) {\kod{decode}};
+  \node[tyt] at (24,4.55) {Ocena};       \node[pod] at (24,4.15) {zad.\ 2, 3, 5};
+
+  \node[wez=fio,text width=2.8cm] (q) at (0,2.6) {,,Jak odebrać\\paszport?''};
+  \node[wez=fio,text width=2.8cm] (qe) at (0,0.6) {,,zapytanie: \ldots''\\$\to$ wektor 768};
+  \node[ksz] at (0,-0.6) {prefiks wymagany\\przez mmlw};
+  \draw[strz=fio] (q)--(qe);
+
+  \node[wez=zie,text width=2.8cm] at (4,2.6) {[1] trafny};
+  \node[wez=nie,text width=2.8cm] at (4,1.7) {[2]};
+  \node[wez=nie,text width=2.8cm] at (4,0.8) {[3]};
+  \node[ksz] at (4,-0.5) {cosinus z~921 pasażami\\\kod{torch.topk}};
+  \node[ksz,text=zie] at (4,-1.6) {zielony = trafny (qrels)};
+
+  \node[wez=pom,text width=2.8cm] at (8,2.9) {system:\\rola modelu};
+  \node[wez=nie,text width=2.8cm] at (8,1.7) {Dokument: 1 \ldots\\Dokument: 2 \ldots};
+  \node[wez=pom,text width=2.8cm] at (8,0.5) {cytuj [n] albo\\odmowa};
+  \node[wez=zie,text width=2.8cm] at (8,-0.6) {Pytanie: \ldots};
+  \node[ksz] at (8,-1.6) {\kod{build\_messages}};
+
+  \node[wez=fio,text width=2.8cm] (ct) at (12,2.4) {[INST]system\\+ user[/INST]};
+  \node[wez=fio,text width=2.8cm] (ids) at (12,0.6) {input\_ids\\665 liczb};
+  \node[ksz] at (12,-0.5) {(1, T=665)};
+  \draw[strz=fio] (ct)--(ids);
+
+  \node[wez=nie,text width=2.8cm] (emb) at (16,3.0) {embedding\\(1, T, 4096)};
+  \node[wez=nie,text width=2.8cm] (bl) at (16,1.6) {32 bloki\\atencja + MLP};
+  \node[wez=cya,text width=2.8cm] (lg) at (16,0.2) {logity\\(1, 128\,256)};
+  \node[wez=pom,text width=2.8cm] (am) at (16,-1.2) {argmax $\to$ token\\pętla do końca};
+  \draw[strz=nie] (emb)--(bl); \draw[strz=nie] (bl)--(lg); \draw[strz=cya] (lg)--(am);
+
+  \node[wez=pom,text width=2.8cm] at (20,1.4) {,,Aby odebrać\\paszport, należy\\udać się do punktu\\paszportowego\ldots\\{}[2]''};
+  \node[ksz] at (20,-0.5) {128 nowych tokenów};
+
+  \node[wez=zie,text width=2.8cm] at (24,2.6) {cytowania\\\kod{[2]}};
+  \node[wez=zie,text width=2.8cm] at (24,1.5) {odmowa?\\\kod{False}};
+  \node[wez=zie,text width=2.8cm] at (24,0.2) {precyzja, pełność,\\F1 vs pasaż};
+  \node[ksz] at (24,-0.9) {porównanie z~qrels};
+
+  \foreach \a/\b/\c in {a/b/fio,b/c/nie,c/d/pom,d/e/fio,e/f/pom,f/g/zie} {
+    \draw[strz=\c] ($(k\a.east)+(0,-2.6)$) -- ($(k\b.west)+(0,-2.6)$);
+  }
+  \draw[luk] (0,5.3) to[bend left=10] node[above,font=\scriptsize,text=pom]{pytanie trafia też na koniec prompta} (8,5.3);
+
+  \draw[nawias=nie] (5.7,-3.4) -- (-1.7,-3.4) node[midway,below=5pt,font=\scriptsize\bfseries,text=nie]{lab 4: wyszukiwarka};
+  \draw[nawias=pom] (17.7,-3.4) -- (6.3,-3.4) node[midway,below=5pt,font=\scriptsize\bfseries,text=pom]{\kod{rag\_answer} = generator};
+  \draw[nawias=zie] (25.7,-3.4) -- (18.3,-3.4) node[midway,below=5pt,font=\scriptsize\bfseries,text=zie]{ocena (nowe metryki)};
+\end{tikzpicture}
+\end{center}
+
+\vspace{2pt}
+\begin{center}
+\notka{nie}{\textbf{\textcolor{nie}{Co tu jest nowe względem labu 4.}} Lab 4 kończył się na liście pasaży i~metrykach wyszukiwarki (Recall, MRR).
+Teraz pasaże trafiają do modelu, który pisze odpowiedź \emph{własnymi słowami} -- dochodzą nowe błędy (zły cytat, zmyślenie,
+brak odmowy), więc dochodzą też nowe metryki. Generator widzi \textbf{tylko} to, co poda mu wyszukiwarka.}{25.5cm}
+\end{center}
+\newpage
+
+% =====================================================================
+% STRONA 3 – jak LLM liczy odpowiedź od środka
+% =====================================================================
+\strona{Jak LLM liczy następny token: PLLuM-8B od środka}
+{prompt T = 665 tokenów \textperiodcentered{} 32 bloki \textperiodcentered{} wymiar 4096 \textperiodcentered{} 32 głowy atencji (8 głów K/V) \textperiodcentered{} słownik V = 128\,256 \textperiodcentered{} 8,03 mld parametrów}
+
+\begin{center}
+\begin{tikzpicture}[x=0.95cm,y=1cm]
+  \node[font=\scriptsize,text=pom] at (12.0,6.55) {strumień rezydualny: każdy blok czyta $x$ i~dopisuje poprawkę \quad $x \leftarrow x + \mathrm{Attn}(\mathrm{Norm}(x))$, \quad $x \leftarrow x + \mathrm{MLP}(\mathrm{Norm}(x))$};
+  \foreach \x/\c/\h/\s/\kk in {0/fio/Wejście/{ID tokenów}/{(1, T)},
+            3.3/fio/Embeddingi/{\kod{embed\_tokens}}/{(1, T, 4096)},
+            7.0/nie/Blok 1/{atencja + MLP}/{(1, T, 4096)},
+            10.0/nie/Blok 2/{atencja + MLP}/{(1, T, 4096)},
+            13.0/nie/{\ldots}/{bloki 3--31}/{},
+            16.0/nie/Blok 32/{atencja + MLP}/{(1, T, 4096)},
+            19.2/zie/norm/{RMSNorm}/{(1, T, 4096)},
+            22.2/cya/lm\_head/{4096 $\to$ V}/{(1, T, V)},
+            25.2/cya/Wyjście/{następny token}/{argmax = ,,Aby''}} {
+    \node[draw=\c!40!brd,fill=\c!5!card,rounded corners=5pt,minimum width=2.1cm,minimum height=6.0cm] at (\x,1.95) {};
+    \node[tyt] at (\x,5.6) {\h};
+    \node[pod] at (\x,5.2) {\s};
+    \node[ksz] at (\x,-1.4) {\kk};
+  }
+  \foreach \a/\b in {3.3/7.0,7.0/10.0,10.0/13.0,13.0/16.0,16.0/19.2} {
+    \draw[luk] (\a+0.3,6.0) to[bend left=28] (\b-0.3,6.0);
+  }
+  \foreach \i/\t/\n in {0/{[INST]}/Jak,1/Jak/ode,2/ode/brać,3/brać/pasz,4/pasz/port,5/port/?,6/?/{[/INST]},7/{[/INST]}/Aby} {
+    \pgfmathsetmacro{\y}{4.45-\i*0.6}
+    \node[font=\tiny,text=muted,anchor=east] at (-1.2,\y) {poz.\ \i};
+    \node[wez=fio,minimum width=1.7cm] (w\i) at (0,\y) {\t};
+    \node[wez=fio,minimum width=1.7cm] (e\i) at (3.3,\y) {$\bullet\bullet\bullet\bullet\bullet$};
+    \node[wez=nie,minimum width=1.7cm] (ba\i) at (7.0,\y) {$\bullet\bullet\bullet\bullet\bullet$};
+    \node[wez=nie,minimum width=1.7cm] (bb\i) at (10.0,\y) {$\bullet\bullet\bullet\bullet\bullet$};
+    \node[font=\small,text=muted] at (13.0,\y) {$\cdots$};
+    \node[wez=nie,minimum width=1.7cm] (bd\i) at (16.0,\y) {$\bullet\bullet\bullet\bullet\bullet$};
+    \node[wez=zie,minimum width=1.7cm] (n\i) at (19.2,\y) {$\bullet\bullet\bullet\bullet\bullet$};
+    \node[wez=cya,minimum width=1.7cm] (h\i) at (22.2,\y) {$\bullet\bullet\bullet\bullet\bullet$};
+    \node[wez=cya,minimum width=1.7cm] (o\i) at (25.2,\y) {\n};
+    \draw[fio!60,line width=0.5pt,-{Stealth[length=1.5mm]}] (w\i) -- (e\i);
+    \draw[zie!50,line width=0.4pt] (bd\i) -- (n\i);
+    \draw[cya!50,line width=0.4pt] (n\i) -- (h\i);
+    \draw[cya!50,line width=0.4pt,-{Stealth[length=1.5mm]}] (h\i) -- (o\i);
+  }
+  \begin{scope}[on background layer]
+    \foreach \i in {0,...,7} {\foreach \j in {0,...,\i} {\draw[nie!30,line width=0.25pt] (ba\j.east) -- (bb\i.west);}}
+    \foreach \j in {0,...,5} {\draw[zol,line width=0.8pt] (e\j.east) -- (ba5.west);}
+  \end{scope}
+  \node[wez=zol,minimum width=1.7cm,text=bg,fill=zol] at (ba5) {$\bullet\bullet\bullet\bullet\bullet$};
+  \node[draw=pom,line width=1.2pt,rounded corners=3pt,minimum width=1.85cm,minimum height=6.6mm] at (o7) {};
+
+  \draw[nawias=fio] (4.5,-1.9) -- (-1.1,-1.9) node[midway,below=5pt,font=\scriptsize\bfseries,text=fio]{Wejście + embeddingi};
+  \node[ksz] at (1.7,-2.85) {embed: 128\,256 $\times$ 4096 = 525 mln};
+  \draw[nawias=nie] (17.2,-1.9) -- (5.8,-1.9) node[midway,below=5pt,font=\scriptsize\bfseries,text=nie]{32 $\times$ blok dekodera (pre-norm)};
+  \node[ksz] at (11.5,-2.85) {atencja = komunikacja między pozycjami \textperiodcentered{} MLP = przetwarzanie na pozycji \textperiodcentered{} 32 $\times$ 218 mln param.};
+  \draw[nawias=cya] (26.4,-1.9) -- (18.0,-1.9) node[midway,below=5pt,font=\scriptsize\bfseries,text=cya]{Wyjście};
+  \node[ksz] at (22.2,-2.85) {lm\_head: 4096 $\times$ 128\,256 = 525 mln (fp16)};
+\end{tikzpicture}
+\end{center}
+
+\vspace{-4pt}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[font=\small\bfseries,anchor=west] at (0,0.95) {\textcolor{zol}{\textcircled{\scriptsize i}} \ Co ,,widzi'' pozycja t (tu t = 5, token ,,port'')};
+  \draw[zol,line width=1.2pt] (3.6,0.35) -- (9.6,0.35);
+  \node[font=\scriptsize,text=zol] at (6.6,0.6) {w~bloku 1: wszystkie pozycje 0\ldots t};
+  \draw[cze,dashed,line width=0.8pt] (10.3,0.35) -- (12.9,0.35);
+  \node[font=\scriptsize,text=cze] at (11.6,0.6) {przyszłość: maska};
+  \node[font=\scriptsize,text=muted,anchor=east] at (3.2,-0.3) {pozycje:};
+  \foreach \i/\t in {0/[INST],1/Jak,2/ode,3/brać,4/pasz,5/port} {
+    \pgfmathsetmacro{\xx}{3.8+\i*1.15}
+    \ifnum\i=5 \fill[zol] (\xx,-0.3) circle (0.17); \else \draw[zol,line width=0.9pt] (\xx,-0.3) circle (0.17); \fi
+    \node[font=\tiny\ttfamily,text=muted] at (\xx,-0.75) {\t};
+  }
+  \foreach \i/\t in {6/?,7/[/INST]} {
+    \pgfmathsetmacro{\xx}{3.8+\i*1.15+0.4}
+    \draw[cze] (\xx,-0.3) circle (0.17); \draw[cze] (\xx-0.11,-0.41)--(\xx+0.11,-0.19); \draw[cze] (\xx-0.11,-0.19)--(\xx+0.11,-0.41);
+    \node[font=\tiny\ttfamily,text=muted] at (\xx,-0.75) {\t};
+  }
+  \node[font=\scriptsize,text=muted,anchor=west,text width=12.2cm] at (14.0,0.05) {%
+    Żółte linie: w~bloku 1 pozycja 5 zbiera informację tylko z~pozycji 0\ldots5 (maska przyczynowa).
+    Następny token wybiera się z~rozkładu \textbf{\textcolor{fg}{ostatniej pozycji}} (128\,256 prawdopodobieństw, \kod{do\_sample=False} $\Rightarrow$ argmax).
+    Token jest doklejany na koniec i~wszystko się powtarza; dzięki \textbf{\textcolor{fg}{KV cache}} model liczy tylko
+    jedną nową pozycję, a~nie cały prompt od nowa (128 KiB pamięci na token).};
+\end{tikzpicture}
+\newpage
+
+% =====================================================================
+% STRONA 4 – anatomia prompta i szablon czatu
+% =====================================================================
+\strona{Anatomia prompta RAG (zadanie 1)}
+{\kod{render\_prompt} wypełnia szablon Jinja \textperiodcentered{} \kod{build\_messages} dzieli go na role \textperiodcentered{} szablon czatu zamienia role w~jeden ciąg tokenów}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,
+  war/.style={draw=#1,fill=#1!10!card,rounded corners=5pt,line width=0.8pt,text=fg,
+              font=\small,text width=14.2cm,align=left,inner sep=7pt},
+  lab/.style={font=\scriptsize,anchor=west,align=left,text=#1}]
+  \node[war=pom] (sys) at (0,4.4) {\textbf{\textcolor{pom}{system:}} Jesteś asystentem, który odpowiada po polsku, rzeczowo i~wyłącznie na podstawie dostarczonych dokumentów.};
+  \node[war=nie] (d) at (0,2.35) {Numerowana lista dokumentów jest poniżej:\\[2pt]
+     \textbf{\textcolor{nie}{Dokument: 1}}\\Uzyskaj paszport -- usługa dla osoby dorosłej \ldots{} Co musisz przygotować \ldots\\[2pt]
+     \textbf{\textcolor{nie}{Dokument: 2}}\\Uzyskaj paszport -- usługa dla osoby dorosłej \ldots{} Jak odbierzesz dokument \ldots};
+  \node[war=pom] (ins) at (0,0.15) {Odpowiedz \ldots{} wykorzystując \textbf{tylko} informacje z~dokumentów \ldots{} Zacytuj dokument za pomocą
+     symbolu \textbf{\textcolor{pom}{[nr\_dokumentu]}} \ldots{} Jeżeli w~dokumentach nie ma informacji \ldots{} zwróć tekst:
+     \textbf{\textcolor{zie}{,,Nie udało mi się odnaleźć odpowiedzi na pytanie''}}.};
+  \node[war=zie] (q) at (0,-1.55) {\textbf{\textcolor{zie}{Pytanie:}} Jak odebrać paszport?};
+  \node[lab=pom] at (7.6,4.4) {\textbf{rola modelu}\\\kod{SYSTEM\_PROMPT} $\to$ wiadomość \kod{system}};
+  \node[lab=nie] at (7.6,2.35) {\textbf{kontekst} = wyniki \kod{search}\\\kod{\{\% for doc in docs \%\}}\\numeracja \kod{\{\{ loop.index \}\}} od 1 = cytowania [1], [2]};
+  \node[lab=pom] at (7.6,0.15) {\textbf{instrukcja}\\cytuj \kod{[n]}, inaczej stała odmowa \kod{REFUSAL}\\(stała treść $\Rightarrow$ łatwo wykryć automatycznie)};
+  \node[lab=zie] at (7.6,-1.55) {\textbf{\kod{\{\{ question \}\}}} -- zawsze na końcu,\\tuż przed miejscem odpowiedzi};
+  \draw[nawias=muted] (-7.4,-1.95) -- (-7.4,3.6) node[midway,left=6pt,font=\scriptsize,text=muted,align=right]{wiadomość\\\kod{user}\\=\\\kod{render\_prompt}};
+\end{tikzpicture}
+\end{center}
+
+\begin{center}
+\begin{tikzpicture}
+  \node[draw=brd,fill=card,rounded corners=6pt,text width=25.2cm,inner sep=9pt,align=left,font=\footnotesize\ttfamily,text=fg] {%
+  {\normalfont\small\bfseries Po \kod{apply\_chat\_template} -- tak widzi to model:}\\[4pt]
+  \textcolor{muted}{<|begin\_of\_text|>}\textcolor{cze}{\textbf{[INST]}}\textcolor{pom}{Jesteś asystentem, który odpowiada po polsku, rzeczowo i wyłącznie na podstawie dostarczonych dokumentów.}\\[2pt]
+  \textcolor{nie}{Numerowana lista dokumentów jest poniżej: \ldots{} Dokument: 1 \ldots{} Dokument: 2 \ldots}\\
+  \textcolor{pom}{Odpowiedz na pytanie użytkownika \ldots{} ,,Nie udało mi się odnaleźć odpowiedzi na pytanie''.}\\[2pt]
+  \textcolor{zie}{Pytanie: Jak odebrać paszport?}\textcolor{cze}{\textbf{[/INST]}} \quad\textcolor{zol}{\normalfont $\leftarrow$ \kod{add\_generation\_prompt=True}: tu model zaczyna pisać}\\[5pt]
+  {\normalfont\scriptsize\textcolor{muted}{Szablon PLLuM-2412 nie ma osobnego miejsca na rolę system -- jej treść jest doklejana na początek wiadomości użytkownika. Model chat ma ten sam szablon.
+  Długość: \textcolor{fg}{\textbf{665 tokenów}} (2 dokumenty), \textcolor{fg}{\textbf{1201 tokenów}} (10 pasaży allegro-faq).}}};
+\end{tikzpicture}
+\end{center}
+\newpage
+
+% =====================================================================
+% STRONA 5 – cytowania i odmowy
+% =====================================================================
+\strona{Czytanie odpowiedzi modelu (zadanie 2)}
+{\kod{parse\_citations} wyciąga numery dokumentów \textperiodcentered{} \kod{is\_refusal} wykrywa odmowę po jej rdzeniu \textperiodcentered{} oba działają na zwykłym tekście}
+
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=12.9cm,minimum height=13.2cm] at (6.45,-5.4) {};
+  \node[tyt,font=\bfseries] at (6.45,0.6) {\kod{parse\_citations}};
+  \node[pod] at (6.45,0.15) {dwa kroki wyrażeń regularnych};
+  \node[wez=fio,text width=11.6cm,font=\small,align=left] (a) at (6.45,-1.0) {,,Odbierz osobiście \textcolor{zie}{\textbf{[2]}}. Weź dowód \textcolor{zie}{\textbf{[1, 3]}}\textcolor{zie}{\textbf{[2]}}. Zobacz \textcolor{cze}{[1-3]}, \textcolor{cze}{[Dokument 1]}, \textcolor{cze}{[a]}. Zmiana z~\textcolor{zol}{\textbf{[2023]}}.''};
+  \node[wez=nie,text width=11.6cm,font=\scriptsize,align=left] (k1) at (6.45,-3.0) {{\normalfont\small\bfseries Krok 1} \quad \kod{re.findall(r"\textbackslash[([\textbackslash d,\textbackslash s]+)\textbackslash]", answer)}\\[3pt]
+     \normalfont nawiasy z~\emph{samymi} cyframi, przecinkami i~spacjami $\to$ \kod{["2", "1, 3", "2", "2023"]}\\
+     \textcolor{cze}{\kod{[1-3]}, \kod{[Dokument 1]}, \kod{[a]} -- odpadają (myślnik, litery)}};
+  \node[wez=nie,text width=11.6cm,font=\scriptsize,align=left] (k2) at (6.45,-5.1) {{\normalfont\small\bfseries Krok 2} \quad \kod{re.findall(r"\textbackslash d+", grupa)} w~każdym nawiasie\\[3pt]
+     \normalfont zamiana na \kod{int}, bez powtórzeń, w~kolejności pierwszego wystąpienia};
+  \node[wez=zie,font=\normalsize\ttfamily] (w) at (6.45,-6.9) {[2, 1, 3, 2023]};
+  \draw[strz=fio] (a)--(k1); \draw[strz=nie] (k1)--(k2); \draw[strz=zie] (k2)--(w);
+  \node[font=\scriptsize,text=muted,text width=11.4cm,align=center] at (6.45,-8.2) {\kod{2023} zostaje -- funkcja nie zna liczby dokumentów;\\precyzja z~zadania 3 policzy go jako błędne cytowanie (numer spoza zakresu)};
+  \node[font=\scriptsize,text=muted,text width=11.4cm,align=left] at (6.45,-10.2) {%
+    \textcolor{fg}{\textbf{Na prawdziwej odpowiedzi PLLuM}} (paszport):\\
+    ,,\ldots{} punktu paszportowego \ldots{} \textcolor{zie}{[2]}. Ponadto \ldots{} anulowany \textcolor{zie}{[2]}. \ldots{} biometryczne są poprawne \textcolor{zie}{[2]}.''\\
+    $\to$ \kod{parse\_citations} = \kod{[2]}, \ \kod{is\_refusal} = \kod{False}};
+
+  \node[karta,minimum width=12.9cm,minimum height=13.2cm] at (20.0,-5.4) {};
+  \node[tyt,font=\bfseries] at (20.0,0.6) {\kod{is\_refusal}};
+  \node[pod] at (20.0,0.15) {szukamy \emph{rdzenia} zdania odmowy};
+  \node[wez=fio,text width=11.6cm,font=\small] (b0) at (20.0,-1.0) {,,Przepraszam, ale \textbf{NIE UDAŁO MI SIĘ\ \ ZNALEŹĆ ODPOWIEDZI}, na to pytanie.''};
+  \node[wez=nie,text width=11.6cm,font=\scriptsize] (b1) at (20.0,-2.5) {\normalfont małe litery $\to$ interpunkcja na spacje $\to$ pojedyncze spacje};
+  \node[wez=fio,text width=11.6cm,font=\small] (b2) at (20.0,-4.0) {,,przepraszam ale \textbf{nie udało mi się znaleźć odpowiedzi} na to pytanie''};
+  \node[wez=nie,text width=11.6cm,font=\scriptsize] (b3) at (20.0,-5.5) {\kod{re.search(r"nie udało mi się \textbackslash w*naleźć odpowiedzi", text)}\\[2pt]\normalfont\kod{\textbackslash w*} łapie ,,\textbf{od}naleźć'' i~,,\textbf{z}naleźć''};
+  \node[wez=zie,font=\normalsize\ttfamily] (b4) at (20.0,-6.9) {True};
+  \draw[strz=fio] (b0)--(b1); \draw[strz=nie] (b1)--(b2); \draw[strz=fio] (b2)--(b3); \draw[strz=zie] (b3)--(b4);
+  \node[draw=cze,fill=cze!8!card,rounded corners=5pt,text width=11.4cm,font=\scriptsize,text=fg,align=left,inner sep=6pt] at (20.0,-9.7) {%
+    \textbf{\textcolor{cze}{Granica tego podejścia}}\\[2pt]
+    Odmowa jest wykrywana tylko po ustalonej formule. W~moich wynikach model czasem pisał ,,miękkie'' odmowy,
+    np.\ \emph{,,\ldots{} nie podano limitów terminów planowanego wystawienia''} -- sensownie, ale bez formuły,
+    więc \kod{is\_refusal} zwraca \kod{False} i~metryka liczy to jako odpowiedź.};
+\end{tikzpicture}
+\newpage
+
+% =====================================================================
+% STRONA 6 – metryki
+% =====================================================================
+\strona{Metryki generatora (zadanie 3)}
+{dokument \kod{[n]} to \kod{doc\_ids[n-1]} \textperiodcentered{} trafność bierzemy z~qrels \textperiodcentered{} F1 porównuje słowa odpowiedzi ze słowami pasażu wzorcowego}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=26.4cm,minimum height=7.0cm] at (12.6,-1.6) {};
+  \node[tyt,anchor=west] at (0,1.4) {Precyzja i~pełność cytowań -- na przykładzie};
+  \node[font=\small\bfseries,anchor=east] at (1.6,0) {kontekst:};
+  \foreach \i/\id/\c in {1/10/muted,2/20/zie,3/30/muted,4/40/zie,5/50/muted} {
+    \node[wez=\c,minimum width=2.2cm,font=\small\ttfamily] (d\i) at (\i*2.7,0) {[\i] id=\id};
+  }
+  \node[font=\scriptsize,text=zie,anchor=west] at (14.6,0) {zielone = trafne według qrels};
+  \node[font=\small\bfseries,anchor=east] at (1.6,-1.6) {model cytuje:};
+  \node[wez=fg,font=\small\ttfamily] (c2) at (5.4,-1.6) {[2]};
+  \node[wez=fg,font=\small\ttfamily] (c3) at (8.1,-1.6) {[3]};
+  \node[wez=cze,font=\small\ttfamily] (c7) at (14.0,-1.6) {[7]};
+  \draw[strz=zie] (c2)--node[right,font=\scriptsize,text=zie]{trafny} (d2);
+  \draw[strz=cze] (c3)--node[right,font=\scriptsize,text=cze]{nietrafny} (d3);
+  \node[font=\scriptsize,text=cze,anchor=west] at (14.5,-1.6) {spoza zakresu (jest tylko 5 dokumentów) $\Rightarrow$ błąd};
+  \node[draw=nie,fill=nie!10!card,rounded corners=5pt,text width=11.4cm,font=\small,text=fg,align=left,inner sep=7pt] at (6.3,-3.8)
+   {\textbf{\textcolor{nie}{Precyzja}} = trafne cytowania / wszystkie cytowania\\[3pt]
+    $= \frac{|\{[2]\}|}{|\{[2],[3],[7]\}|} = \frac{1}{3}\approx 0{,}33$\\[2pt]
+    {\scriptsize\textcolor{muted}{brak cytowań $\Rightarrow$ 0 (instrukcja wymaga cytowań)}}};
+  \node[draw=zie,fill=zie!10!card,rounded corners=5pt,text width=11.4cm,font=\small,text=fg,align=left,inner sep=7pt] at (18.9,-3.8)
+   {\textbf{\textcolor{zie}{Pełność}} = zacytowane trafne / trafne \emph{obecne w~kontekście}\\[3pt]
+    $= \frac{|\{20\}|}{|\{20, 40\}|} = \frac{1}{2} = 0{,}5$\\[2pt]
+    {\scriptsize\textcolor{muted}{brak trafnych w~kontekście $\Rightarrow$ \kod{None} (metryka nie ma sensu)}}};
+\end{tikzpicture}
+\end{center}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=26.4cm,minimum height=5.6cm] at (12.6,-1.3) {};
+  \node[tyt,anchor=west] at (0,1.0) {Token F1 -- ,,worki słów'' liczone z~powtórzeniami};
+  \node[wez=pom,text width=6.4cm,font=\scriptsize\ttfamily] (p) at (3.6,-0.5) {\normalfont\textbf{odpowiedź} (po \kod{normalize\_answer})\\[2pt]\ttfamily paszport odbierzesz \textcolor{zol}{osobiście w punkcie}};
+  \node[wez=zie,text width=7.4cm,font=\scriptsize\ttfamily] (r) at (21.0,-0.5) {\normalfont\textbf{pasaż wzorcowy}\\[2pt]\ttfamily\textcolor{zol}{osobiście w punkcie} paszportowym tam gdzie złożysz wniosek};
+  \node[wez=zol,font=\scriptsize] (c) at (12.4,-0.5) {wspólne (\kod{Counter \& Counter}): \kod{osobiście, w, punkcie} = 3};
+  \draw[strz=pom] (p)--(c); \draw[strz=zie] (r)--(c);
+  \node[font=\normalsize,text=fg] at (12.4,-2.2) {$P=\frac{3}{5}=0{,}6 \qquad R=\frac{3}{8}\approx0{,}38 \qquad F1=\frac{2PR}{P+R}\approx 0{,}46$};
+  \node[font=\scriptsize,text=muted,text width=24cm,align=center] at (12.4,-3.3) {\textbf{Exact match} (1 albo 0) ma sens dla krótkich odpowiedzi typu ,,1410''. W~allegro-faq odpowiedzią jest cały pasaż parafrazowany przez model,
+  więc EM byłby prawie zawsze 0 -- dlatego w~ewaluacji jest F1. \kod{Counter}, a~nie zbiory: ,,a a a'' vs ,,a'' ma 1 wspólny token (F1 = 0,5), zbiory dałyby błędnie 1,0.};
+\end{tikzpicture}
+\end{center}
+\newpage
+
+% =====================================================================
+% STRONA 7 – eksperymenty z kontekstem
+% =====================================================================
+\strona{Eksperymenty z~kontekstem (zadanie 4)}
+{5 pytań $\times$ 8 wariantów kontekstu \textperiodcentered{} \kod{move\_relevant}, \kod{drop\_relevant}, \kod{insert\_distractor} tworzą nowe listy z~wyników \kod{search}}
+
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=12.2cm,minimum height=12.6cm] at (5.6,-5.0) {};
+  \node[tyt] at (5.6,0.9) {Osiem wariantów dla jednego pytania};
+  \tikzset{t/.style={wez=zie,minimum width=0.62cm,minimum height=0.5cm,inner sep=1pt,font=\tiny\ttfamily},
+           n/.style={wez=muted,minimum width=0.62cm,minimum height=0.5cm,inner sep=1pt,font=\tiny\ttfamily},
+           d/.style={wez=zol,minimum width=0.62cm,minimum height=0.5cm,inner sep=1pt,font=\tiny\ttfamily}}
+  \newcommand{\wiersz}[3]{%
+    \node[anchor=east,font=\scriptsize,text=fg] at (3.4,#1) {#2};
+    \foreach \s [count=\kk] in {#3} {\node[\s] at (3.3+\kk*0.72,#1) {\kk};}}
+  \wiersz{-0.2}{top-1}{t}
+  \wiersz{-1.1}{top-3}{t,n,n}
+  \wiersz{-2.0}{top-5}{t,n,n,n,n}
+  \wiersz{-2.9}{top-10}{t,n,n,n,n,n,n,n,n,n}
+  \wiersz{-3.8}{odwrócona kolejność}{n,n,n,n,n,n,n,n,n,t}
+  \wiersz{-4.7}{trafny w~środku}{n,n,n,n,n,t,n,n,n,n}
+  \wiersz{-5.6}{top-5 bez trafnych}{n,n,n,n,n}
+  \wiersz{-6.5}{dystraktor [1] + top-3}{d,t,n,n}
+  \node[t] at (0.4,-7.7) {}; \node[anchor=west,font=\scriptsize] at (0.75,-7.7) {trafny (qrels)};
+  \node[n] at (3.9,-7.7) {}; \node[anchor=west,font=\scriptsize] at (4.25,-7.7) {nietrafny};
+  \node[d] at (6.9,-7.7) {}; \node[anchor=west,font=\scriptsize] at (7.25,-7.7) {dystraktor};
+  \node[font=\scriptsize,text=muted,text width=10.8cm,align=left] at (5.6,-9.6) {%
+    \textbf{\textcolor{zol}{Dystraktor}} = pasaż najbliższy trafnym w~przestrzeni embeddingów
+    (średni wektor trafnych), ale nieoznaczony w~qrels -- ,,prawie dobra'' odpowiedź, która ma zmylić model.\\[4pt]
+    Do eksperymentu wybrano pytania, dla których retriever ma trafny pasaż w~top-3 (u~mnie: 0, 1, 3, 5, 6).};
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[ciemny,
+  xbar, width=13.6cm, height=12.4cm, bar width=5.5pt,
+  xmin=0, xmax=1.15,
+  symbolic y coords={dyst,bez,srodek,odwr,top10,top5,top3,top1},
+  ytick={dyst,bez,srodek,odwr,top10,top5,top3,top1},
+  yticklabels={dystraktor [1] + top-3, top-5 bez trafnych, top-10 trafny w~środku, top-10 odwrócona, top-10, top-5, top-3, top-1},
+  yticklabel style={font=\scriptsize,text=fg},
+  legend style={at={(0.5,1.01)},anchor=south,legend columns=3},
+  nodes near coords, nodes near coords style={font=\tiny,text=fg},
+  enlarge y limits=0.07,
+  xlabel={średnia po 5 pytaniach},
+]
+\addplot[fill=nie!70,draw=nie] coordinates {(1.00,top1) (0.67,top3) (0.67,top5) (0.57,top10) (0.90,odwr) (0.80,srodek) (0,bez) (0.80,dyst)};
+\addplot[fill=zol!70,draw=zol] coordinates {(1.0,top1) (1.0,top3) (1.0,top5) (0.8,top10) (0.0,odwr) (0.2,srodek) (0.8,bez) (0.2,dyst)};
+\addplot[fill=cze!70,draw=cze] coordinates {(0,top1) (0,top3) (0,top5) (0,top10) (0,odwr) (0,srodek) (0,bez) (0,dyst)};
+\legend{precyzja cytowań, cytuje {[1]}, odmowa}
+\end{axis}
+\end{tikzpicture}
+
+\vspace{2pt}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \tikzset{w/.style={draw=#1,fill=#1!9!card,rounded corners=5pt,line width=0.8pt,text width=5.75cm,
+           minimum height=2.2cm,font=\scriptsize,text=fg,align=left,inner sep=6pt}}
+  \node[w=nie] at (0,0) {\textbf{\textcolor{nie}{1. Więcej dokumentów $\Rightarrow$ niższa precyzja}}\\[2pt]1,00 $\to$ 0,67 $\to$ 0,57: model dopisuje informacje z~sąsiednich, nietrafnych pasaży i~je cytuje.};
+  \node[w=zie] at (6.6,0) {\textbf{\textcolor{zie}{2. Brak \emph{lost in the middle}}}\\[2pt]Trafny na pozycji 10 lub 6 cytowany we wszystkich 5 pytaniach (0,90 / 0,80). Kontekst 1--2 tys.\ tokenów jest za krótki.};
+  \node[w=cze] at (13.2,0) {\textbf{\textcolor{cze}{3. Zero odmów}}\\[2pt]Nawet bez trafnych pasaży model odpowiada z~podobnych tematycznie dokumentów i~zwykle cytuje pierwszy (cytuje [1] = 0,8).};
+  \node[w=zol] at (19.8,0) {\textbf{\textcolor{zol}{4. Dystraktor prawie nie działa}}\\[2pt]Zmylił model tylko w~1 z~5 pytań -- trafny dokument jest wyraźnie lepiej dopasowany do pytania.};
+\end{tikzpicture}
+\newpage
+
+% =====================================================================
+% STRONA 8 – ewaluacja
+% =====================================================================
+\strona{Ewaluacja generatora (zadanie 5)}
+{30 losowych pytań allegro-faq + 5 spoza dziedziny \textperiodcentered{} grupy według \kod{has\_relevant}, czyli czy trafny pasaż \emph{faktycznie} jest w~kontekście}
+
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=12.6cm,minimum height=7.6cm] at (6.2,-2.3) {};
+  \node[tyt] at (6.2,1.2) {Skąd biorą się grupy};
+  \tikzset{g/.style={wez=#1,font=\scriptsize,minimum width=2.9cm,minimum height=0.9cm}}
+  \node[g=fio] (all) at (6.2,0.2) {35 pytań};
+  \node[g=nie] (s) at (1.9,-1.3) {15 $\times$ top-3 z~\kod{search}};
+  \node[g=nie] (b) at (6.2,-1.3) {15 $\times$ top-3 bez trafnych};
+  \node[g=nie] (o) at (10.5,-1.3) {5 $\times$ spoza dziedziny};
+  \draw[strz] (all)--(s); \draw[strz] (all)--(b); \draw[strz] (all)--(o);
+  \node[g=zie,minimum width=2.2cm] (s1) at (0.9,-2.9) {10: trafny\\w~kontekście};
+  \node[g=cze,minimum width=2.2cm] (s2) at (3.4,-2.9) {5: retriever\\nie znalazł};
+  \draw[strz] (s)--(s1); \draw[strz] (s)--(s2);
+  \node[g=zie,minimum width=2.6cm] (A) at (0.9,-4.8) {\kod{has\_relevant=True}\\\textbf{10}};
+  \node[g=cze,minimum width=6.2cm] (B) at (7.6,-4.8) {\kod{has\_relevant=False}\\\textbf{25} = 5 + 15 + 5};
+  \draw[strz=zie] (s1)--(A); \draw[strz=cze] (s2)--(B); \draw[strz=cze] (b)--(B); \draw[strz=cze] (o)--(B);
+\end{tikzpicture}\hfill
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=12.6cm,minimum height=7.6cm] at (6.2,-2.3) {};
+  \node[tyt] at (6.2,1.2) {Kto odmówił? (macierz zachowań)};
+  \node[font=\scriptsize\bfseries] at (6.0,0.3) {odmówił};
+  \node[font=\scriptsize\bfseries] at (9.4,0.3) {odpowiedział};
+  \node[font=\scriptsize\bfseries,anchor=east,align=right] at (4.2,-1.0) {trafny\\w~kontekście (10)};
+  \node[font=\scriptsize\bfseries,anchor=east,align=right] at (4.2,-3.0) {brak\\trafnego (25)};
+  \tikzset{m/.style={draw=#1,fill=#1!22!card,minimum width=3.2cm,minimum height=1.8cm,align=center,font=\small,text=fg,rounded corners=3pt}}
+  \node[m=zie] at (6.0,-1.0) {\textbf{\Large 0}\\\scriptsize fałszywe odmowy 0,0};
+  \node[m=zie] at (9.4,-1.0) {\textbf{\Large 10}\\\scriptsize dobrze};
+  \node[m=zie] at (6.0,-3.0) {\textbf{\Large 8}\\\scriptsize poprawne odmowy 0,32};
+  \node[m=cze] at (9.4,-3.0) {\textbf{\Large 17}\\\scriptsize odpowiedź mimo braku};
+  \node[font=\scriptsize,text=muted,align=center] at (6.2,-5.0) {8 odmów = \textbf{\textcolor{fg}{5/5}} spoza dziedziny + tylko \textbf{\textcolor{fg}{3/20}} z~allegro-faq};
+\end{tikzpicture}
+
+\vspace{6pt}
+\begin{tikzpicture}
+\begin{axis}[ciemny,
+  ybar, width=13.4cm, height=7.0cm, bar width=26pt,
+  ymin=0, ymax=1.1,
+  symbolic x coords={po,fo,pc,pe,f1},
+  xtick=data,
+  xticklabels={poprawne\\odmowy, fałszywe\\odmowy, precyzja\\cytowań, pełność\\cytowań, F1 vs\\pasaż},
+  xticklabel style={font=\scriptsize,text=fg,align=center},
+  nodes near coords,
+  enlarge x limits=0.13,
+  title={Metryki generatora},
+]
+\addplot[fill=nie!70,draw=nie] coordinates {(po,0.32) (fo,0.0) (pc,0.633) (pe,0.90) (f1,0.503)};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+  \node[draw=fio,fill=fio!9!card,rounded corners=6pt,line width=0.9pt,text width=11.6cm,inner sep=9pt,font=\small,text=fg,align=left] {%
+  {\bfseries\textcolor{fio}{Najważniejszy wniosek z~części A}}\\[4pt]
+  Model \textbf{świetnie odróżnia pytania z~innej dziedziny} (Grunwald, stolica Australii -- 5/5 odmów)
+  i~dobrze cytuje, gdy ma trafny pasaż (pełność 0,90, zero niepotrzebnych odmów).\\[4pt]
+  Gdy dokumenty są \textbf{,,prawie na temat''}, prawie nigdy nie mówi ,,nie wiem'' (3 odmowy na 20) -- składa
+  odpowiedź z~podobnych pasaży (np.\ filtry w~wyszukiwarce zamiast w~zakładce Zamówienia).\\[4pt]
+  \textcolor{muted}{Część takich ,,błędów'' jest merytorycznie poprawna -- qrels są niepełne.}\\[4pt]
+  Najpierw poprawić \textbf{retriever} (5 z~15 pytań bez trafnego pasażu), potem prompt i~logikę odmowy.};
+\end{tikzpicture}
+\newpage
+
+% =====================================================================
+% STRONA 9 – pamięć i kwantyzacja
+% =====================================================================
+\strona{Pamięć GPU i~kwantyzacja (zadanie 6)}
+{pamięć na wagi = liczba parametrów $\times$ bajty na parametr \textperiodcentered{} Tesla T4: 14,56 GiB dostępne dla PyTorcha}
+
+\begin{tikzpicture}
+\begin{axis}[ciemny,
+  xbar, width=13.2cm, height=6.6cm, bar width=16pt,
+  xmin=0, xmax=34,
+  symbolic y coords={nf4,fp16,fp32},
+  ytick={nf4,fp16,fp32},
+  yticklabels={NF4 (4-bit), fp16 (16-bit), fp32 (32-bit)},
+  yticklabel style={font=\scriptsize,text=fg},
+  xlabel={pamięć na wagi modelu 8B [GiB]},
+  nodes near coords,
+  enlarge y limits=0.3,
+  title={Ten sam model w~trzech formatach},
+]
+\addplot[fill=fio!70,draw=fio] coordinates {(5.63,nf4) (14.96,fp16) (29.9,fp32)};
+\draw[cze,very thick,dashed] (axis cs:14.56,{[normalized]-0.5}) -- (axis cs:14.56,{[normalized]2.5});
+\node[cze,font=\scriptsize\bfseries,anchor=west] at (axis cs:15.4,{[normalized]0.5}) {$\leftarrow$ cała pamięć T4: 14,56 GiB};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=12.4cm,minimum height=6.3cm] at (6.2,-1.7) {};
+  \node[tyt] at (6.2,1.0) {Jedna waga w~pamięci};
+  \foreach \i in {0,...,15} {\draw[draw=nie,fill=nie!30!card] (0.5+\i*0.42,0) rectangle ++(0.42,-0.42);}
+  \node[anchor=west,font=\scriptsize] at (7.4,-0.21) {fp16: 16 bitów = \textbf{2 bajty}};
+  \foreach \i in {0,...,3} {\draw[draw=fio,fill=fio!40!card] (0.5+\i*0.42,-0.8) rectangle ++(0.42,-0.42);}
+  \node[anchor=west,font=\scriptsize] at (7.4,-1.01) {NF4: 4 bity = \textbf{0,5 bajta}};
+  \node[font=\scriptsize,text=muted,text width=11.4cm,align=left] at (6.2,-2.9) {%
+   \textbf{\textcolor{fg}{NF4:}} wagi w~blokach po 64; dla bloku skala $s=\max|w|$; każda waga $w/s$ zaokrąglana do
+   jednego z~16 poziomów rozłożonych wg kwantyli rozkładu normalnego. Przy liczeniu: $w\approx s\cdot\text{poziom}$,
+   dekwantyzacja do fp16 (\kod{bnb\_4bit\_compute\_dtype}). T4 nie ma bf16 $\Rightarrow$ wszędzie fp16.};
+\end{tikzpicture}
+
+\vspace{6pt}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=26.4cm,minimum height=4.9cm] at (12.6,-1.3) {};
+  \node[tyt,anchor=west] at (0,0.75) {Skąd dokładnie 5,63 GiB? (nie wszystko jest kwantyzowane)};
+  \draw[draw=fio,fill=fio!40!card] (0.5,-0.3) rectangle (0.5+3.93*3.6,-1.3);
+  \draw[draw=cya,fill=cya!35!card] (0.5+3.93*3.6,-0.3) rectangle (0.5+6.03*3.6,-1.3);
+  \node[font=\scriptsize,text=fg,align=center] at (0.5+3.93*1.8,-0.8) {warstwy liniowe (6,98 mld param.) \textperiodcentered{} 4 bity + skale bloków \textperiodcentered{} \textbf{$\approx$ 3,93 GB}};
+  \node[font=\scriptsize,text=fg,align=center] at (0.5+3.93*3.6+2.1*1.8,-0.8) {embed + lm\_head w~fp16\\\textbf{$\approx$ 2,10 GB}};
+  \node[font=\small,text=fg,anchor=west] at (22.6,-0.8) {= 6,03 GB = \textbf{\textcolor{zie}{5,6 GiB}}};
+  \node[font=\scriptsize,text=muted,anchor=west,text width=25cm] at (0.5,-2.3) {%
+   fp16 bez kwantyzacji: 8,03 mld $\times$ 2 B $\approx$ 16,1 GB $\approx$ \textbf{\textcolor{cze}{15,0 GiB}} $>$ 14,56 GiB T4 -- nie mieści się nawet bez aktywacji i~KV cache.
+   Na dysk i~tak pobiera się pełny checkpoint fp16 (4 pliki, ok.\ 16 GB); konwersja do NF4 odbywa się podczas wczytywania.};
+\end{tikzpicture}
+\newpage
+
+% =====================================================================
+% STRONA 10 – device_map i chat vs instruct
+% =====================================================================
+\strona{Gdzie lądują warstwy: \kod{device\_map} (zadanie 6)}
+{\kod{auto}: accelerate wypełnia GPU, resztę przenosi do RAM \textperiodcentered{} \kod{cuda}: wszystko na GPU albo błąd \textperiodcentered{} \kod{pipe.model.hf\_device\_map} pokazuje rozmieszczenie}
+
+\begin{center}
+\begin{tikzpicture}[x=0.6cm,y=1cm]
+  \node[karta,minimum width=26.4cm,minimum height=6.0cm] at (21.0,-1.6) {};
+  \tikzset{gpu/.style={draw=zie,fill=zie!35!card},cpu/.style={draw=cze,fill=cze!45!card},
+           brak/.style={draw=brd,fill=bg}}
+  \node[anchor=east,font=\small\bfseries] at (4.6,0) {4-bit, \kod{auto}};
+  \node[anchor=east,font=\small\bfseries] at (4.6,-1.3) {fp16, \kod{auto}};
+  \node[anchor=east,font=\small\bfseries] at (4.6,-2.6) {fp16, \kod{cuda}};
+  \foreach \i in {0,...,34} {\draw[gpu] (5+\i,-0.3) rectangle ++(0.85,0.6);}
+  \foreach \i in {0,...,28} {\draw[gpu] (5+\i,-1.6) rectangle ++(0.85,0.6);}
+  \foreach \i in {29,...,34} {\draw[cpu] (5+\i,-1.6) rectangle ++(0.85,0.6);}
+  \foreach \i in {0,...,26} {\draw[gpu] (5+\i,-2.9) rectangle ++(0.85,0.6);}
+  \foreach \i in {27,...,34} {\draw[brak] (5+\i,-2.9) rectangle ++(0.85,0.6);}
+  \node[text=cze,font=\bfseries\large] at (36.4,-2.6) {OOM};
+  \node[font=\tiny,text=muted] at (5.4,0.55) {embed};
+  \node[font=\tiny,text=muted] at (21.5,0.55) {warstwy dekodera 0--31};
+  \node[font=\tiny,text=muted] at (39.4,0.55) {lm\_head};
+  \node[font=\scriptsize,text=fg,anchor=west] at (40.6,0) {5,63 GiB \textperiodcentered{} 32 tok.: \textbf{2,6 s}};
+  \node[font=\scriptsize,text=fg,anchor=west] at (40.6,-1.3) {12,60 GiB \textperiodcentered{} \textbf{\textcolor{cze}{24,4 s}}};
+  \node[font=\scriptsize,text=fg,anchor=west] at (40.6,-2.6) {błąd po 3/4 (134 s)};
+  \node[font=\scriptsize,text=cze,anchor=north] at (37.4,-1.65) {layers.28--31, norm, lm\_head na CPU};
+  \draw[gpu] (5,-4.1) rectangle ++(0.85,0.4); \node[anchor=west,font=\scriptsize] at (6,-3.9) {GPU};
+  \draw[cpu] (9,-4.1) rectangle ++(0.85,0.4); \node[anchor=west,font=\scriptsize] at (10,-3.9) {CPU (RAM)};
+  \draw[brak] (15,-4.1) rectangle ++(0.85,0.4); \node[anchor=west,font=\scriptsize] at (16,-3.9) {niewczytane};
+\end{tikzpicture}
+\end{center}
+
+\vspace{4pt}
+\begin{tikzpicture}[baseline=(current bounding box.center)]
+  \node[draw=cze,fill=cze!8!card,rounded corners=6pt,line width=0.9pt,text width=12.2cm,inner sep=9pt,font=\small,text=fg,align=left] {%
+  {\bfseries\textcolor{cze}{Dlaczego offload jest $\sim$9$\times$ wolniejszy}}\\[4pt]
+  Warstwy ,,na CPU'' nie liczą się na CPU -- przy \emph{każdym} tokenie ich wagi (ok.\ 2,8 GB) są kopiowane na GPU
+  przez \textbf{szynę PCIe}, liczone i~wyrzucone. PCIe jest dziesiątki razy wolniejsze od pamięci GPU.
+  Komunikat: \kod{\scriptsize Some parameters are on the meta device because they were offloaded to the cpu}.\\[5pt]
+  {\bfseries\textcolor{cze}{Błąd przy \kod{device\_map="cuda"}}}\\[2pt]
+  \kod{\scriptsize torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 1004.00 MiB \ldots{} 181.81 MiB is free}\\[2pt]
+  1004 MiB = macierz \kod{lm\_head}: 128\,256 $\times$ 4096 $\times$ 2 B. \kod{pipeline} opakowuje ten błąd
+  w~\kod{ValueError: Could not load model \ldots}.};
+\end{tikzpicture}\hfill
+\begin{tikzpicture}[x=1cm,y=1cm,baseline=(current bounding box.center)]
+  \node[karta,minimum width=12.6cm,minimum height=6.9cm] at (6.3,-2.0) {};
+  \node[tyt] at (6.3,1.0) {Chat vs instruct};
+  \node[wez=muted,font=\scriptsize,text width=3.6cm] (base) at (6.3,0.0) {model bazowy\\\textcolor{muted}{przewiduje dalszy ciąg tekstu}};
+  \node[wez=pom,font=\scriptsize,text width=4.2cm] (ins) at (3.0,-1.9) {\textbf{instruct}\\dostrojony do wykonywania poleceń};
+  \node[wez=nie,font=\scriptsize,text width=4.2cm] (cha) at (9.6,-1.9) {\textbf{chat}\\dodatkowo: rozmowa,\\preferencje, bezpieczeństwo};
+  \draw[strz] (base)--(ins); \draw[strz] (base)--(cha);
+  \node[font=\scriptsize,text=fg,text width=11.6cm,align=left] at (6.3,-4.3) {%
+   \textbf{\textcolor{zie}{W~labie:}} ten sam szablon \kod{[INST]}, ta sama pamięć (5,6 GiB), te same informacje przy paszporcie
+   z~cytowaniem [2], oba odmawiają przy ,,Kto był pierwszym królem Polski?''. Przy precyzyjnej instrukcji
+   i~kontekście różnice są kosmetyczne -- ujawniłyby się w~swobodnej rozmowie.};
+\end{tikzpicture}
+\newpage
+
+% =====================================================================
+% STRONA 11 – pipeline od środka
+% =====================================================================
+\strona{\kod{pipeline} od środka (zadanie 7)}
+{te same cztery kroki -- raz ukryte w~\kod{pipeline}, raz zapisane ręcznie \textperiodcentered{} wynik identyczny co do znaku}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[karta,minimum width=11.6cm,minimum height=8.6cm] at (0,-2.8) {};
+  \node[karta,minimum width=11.6cm,minimum height=8.6cm] at (14,-2.8) {};
+  \node[tyt,text=pom,font=\bfseries\normalsize] at (0,0.9) {\kod{pipeline(\ldots)(messages)}};
+  \node[tyt,text=fio,font=\bfseries\normalsize] at (14,0.9) {ręcznie -- zadanie 7};
+  \tikzset{k/.style={wez=#1,text width=9.8cm,font=\scriptsize\ttfamily,minimum height=1.1cm}}
+  \node[k=pom] (a1) at (0,-0.4) {tokenizer.apply\_chat\_template(messages)};
+  \node[k=pom] (a2) at (0,-2.2) {model.generate(...)};
+  \node[k=pom] (a3) at (0,-4.0) {odcięcie prompta + tokenizer.decode};
+  \node[k=pom] (a4) at (0,-5.8) {outputs[0]["generated\_text"][-1]["content"]};
+  \node[k=fio] (b1) at (14,-0.4) {apply\_chat\_template(messages, add\_generation\_prompt=True,\\return\_tensors="pt", return\_dict=True).to(model.device)};
+  \node[k=fio] (b2) at (14,-2.2) {model.generate(**inputs, max\_new\_tokens=256,\\do\_sample=False, temperature=None, top\_p=None)};
+  \node[k=fio] (b3) at (14,-4.0) {new = output\_ids[0, prompt\_len:]\\tokenizer.decode(new, skip\_special\_tokens=True)};
+  \node[k=fio] (b4) at (14,-5.8) {tekst odpowiedzi};
+  \foreach \i/\j in {1/2,2/3,3/4} {\draw[strz=pom] (a\i)--(a\j); \draw[strz=fio] (b\i)--(b\j);}
+  \foreach \i in {1,2,3} {\draw[zol,dashed,line width=0.7pt] (a\i.east)--(b\i.west);}
+  \node[font=\scriptsize,text=zol] at (7,-0.1) {to samo};
+  \node[draw=zie,fill=zie!14!card,rounded corners=5pt,line width=0.9pt,font=\normalsize,text=fg,inner sep=7pt] at (7,-7.9)
+     {\kod{native\_answer == example\_answer} $\to$ \textbf{\textcolor{zie}{True}}};
+\end{tikzpicture}
+\end{center}
+
+\begin{center}
+\notka{zie}{\textbf{\textcolor{zie}{Dlaczego identycznie.}} Prompt 665 tokenów, odpowiedź 128 nowych tokenów (model sam zakończył tokenem końca, przed limitem 256).
+Te same kroki, ten sam model, rewizja i~kwantyzacja, ten sam prompt -- a~dekodowanie zachłanne (\kod{do\_sample=False}) w~każdym kroku bierze
+token o~najwyższym prawdopodobieństwie, bez losowania. Te same wagi + to samo wejście = ta sama sekwencja tokenów.
+\textcolor{muted}{Ręczna wersja daje za to dostęp do tokenów, ich liczby, parametrów \kod{generate} i~\kod{attn\_implementation} (zadanie 8).}}{25.5cm}
+\end{center}
+\newpage
+
+% =====================================================================
+% STRONA 12 – atencja
+% =====================================================================
+\strona{Implementacje atencji: \kod{eager} vs \kod{sdpa} (zadanie 8)}
+{ten sam wynik $\mathrm{softmax}(QK^\top/\sqrt{d})\,V$, inny sposób liczenia \textperiodcentered{} 256 nowych tokenów, średnia z~2 pomiarów \textperiodcentered{} GPU T4 = compute capability (7,\,5)}
+
+\begin{tikzpicture}[x=0.5cm,y=0.5cm]
+  \node[karta,minimum width=12.0cm,minimum height=7.6cm] at (11.0,1.3) {};
+  \node[font=\small\bfseries,text=cze] at (4.5,7.8) {\kod{eager}};
+  \foreach \i in {0,...,7} {\foreach \j in {0,...,7} {
+      \ifnum\j<\i \draw[draw=brd,fill=bg] (0.5+\i,6.5-\j) rectangle ++(1,-1);
+      \else \draw[draw=cze,fill=cze!35!card] (0.5+\i,6.5-\j) rectangle ++(1,-1); \fi }}
+  \node[font=\scriptsize,text=fg,align=center] at (4.5,-2.3) {cała macierz $QK^\top$ ($n\times n$)\\w~pamięci, softmax w~fp32};
+  \node[font=\small\bfseries,text=zie] at (17.5,7.8) {\kod{sdpa}};
+  \foreach \i in {0,...,7} {\foreach \j in {0,...,7} {
+      \ifnum\j<\i \draw[draw=brd,fill=bg] (13.5+\i,6.5-\j) rectangle ++(1,-1);
+      \else \draw[draw=brd,fill=card] (13.5+\i,6.5-\j) rectangle ++(1,-1); \fi }}
+  \draw[draw=zie,fill=zie!45!card,line width=1pt] (13.5,6.5) rectangle ++(2,-2);
+  \draw[draw=zie,dashed,line width=0.8pt] (13.5,4.5) rectangle ++(2,-2);
+  \node[font=\scriptsize,text=fg,align=center] at (17.5,-2.3) {liczy blokami, jedno jądro CUDA\\(na T4: \emph{memory-efficient})};
+  \node[font=\scriptsize,text=muted,align=left,anchor=west] at (0.4,-4.3) {\kod{flash\_attention\_2} wymaga GPU $\geq$ (8,\,0) -- T4 ma (7,\,5) $\Rightarrow$ \textcolor{cze}{niedostępne}};
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[ciemny,
+  ybar, width=7.2cm, height=7.4cm, bar width=15pt,
+  ymin=0, ymax=27,
+  symbolic x coords={2 dok.,10 dok.},
+  xtick=data,
+  xticklabels={2 dok.\\(665 tok.), 10 dok.\\(1201 tok.)},
+  xticklabel style={font=\scriptsize,text=fg,align=center},
+  ylabel={czas [s]},
+  title={Czas generacji},
+  nodes near coords,
+  legend style={at={(0.5,-0.25)},anchor=north,legend columns=2},
+  enlarge x limits=0.45,
+]
+\addplot[fill=cze!70,draw=cze] coordinates {(2 dok.,21.54) (10 dok.,22.09)};
+\addplot[fill=zie!70,draw=zie] coordinates {(2 dok.,17.34) (10 dok.,18.34)};
+\legend{eager, sdpa}
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[ciemny,
+  ybar, width=7.2cm, height=7.4cm, bar width=15pt,
+  ymin=0, ymax=680,
+  symbolic x coords={2 dok.,10 dok.},
+  xtick=data,
+  xticklabels={2 dok.\\(665 tok.), 10 dok.\\(1201 tok.)},
+  xticklabel style={font=\scriptsize,text=fg,align=center},
+  ylabel={przyrost ponad wagi [MiB]},
+  title={Pamięć zużyta przez generację},
+  nodes near coords,
+  legend style={at={(0.5,-0.25)},anchor=north,legend columns=2},
+  enlarge x limits=0.45,
+]
+\addplot[fill=cze!70,draw=cze] coordinates {(2 dok.,283) (10 dok.,565)};
+\addplot[fill=zie!70,draw=zie] coordinates {(2 dok.,256) (10 dok.,372)};
+\legend{eager, sdpa}
+\end{axis}
+\end{tikzpicture}
+
+\vspace{6pt}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \tikzset{w/.style={draw=#1,fill=#1!9!card,rounded corners=5pt,line width=0.8pt,text width=7.9cm,
+           minimum height=2.6cm,font=\scriptsize,text=fg,align=left,inner sep=7pt}}
+  \node[w=zie] at (0,0) {\textbf{\textcolor{zie}{Czas: sdpa $\approx$ 18\% szybsze}}\\[2pt]ok.\ 14--15 zamiast 12 tokenów/s przy obu promptach. Mniej osobnych jąder CUDA i~brak zapisu wyników pośrednich. Czas prawie nie rośnie z~długością prompta -- dominuje 256 kroków decode z~4-bitowymi wagami.};
+  \node[w=cze] at (8.75,0) {\textbf{\textcolor{cze}{Pamięć eager rośnie kwadratowo}}\\[2pt]Prompt $\times$1,8 $\Rightarrow$ eager $\times$2,0 (283 $\to$ 565 MiB), sdpa tylko $\times$1,45 (256 $\to$ 372 MiB, głównie KV cache -- liniowo).};
+  \node[w=nie] at (17.5,0) {\textbf{\textcolor{nie}{Skąd 194 MiB różnicy}}\\[2pt]macierz atencji w~fp32 dla 1201 tokenów: $32\ \text{głowy}\times1201^2\times4\ \text{B}\approx176$ MiB. Przy 10\,000 tokenów byłoby ok.\ 12 GiB -- im dłuższy kontekst RAG, tym bardziej opłaca się \kod{sdpa}.};
+\end{tikzpicture}
+\newpage
+
+% =====================================================================
+% STRONA 13 – podsumowanie
+% =====================================================================
+\strona{Cały lab na jednej stronie}
+{co zapamiętać z~każdego zadania}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \tikzset{r/.style={draw=#1,fill=#1!8!card,rounded corners=5pt,line width=0.8pt,text width=12.0cm,
+           minimum height=2.15cm,font=\small,text=fg,align=left,inner sep=7pt}}
+  \node[r=pom] at (0,0) {\textbf{\textcolor{pom}{1 \textperiodcentered{} Prompt RAG}}\\dokumenty od 1 + instrukcja (tylko z~dokumentów, cytuj \kod{[n]}, inaczej stała odmowa) + pytanie na końcu; szablon czatu robi z~tego \kod{[INST]\ldots[/INST]}.};
+  \node[r=pom] at (13.0,0) {\textbf{\textcolor{pom}{2 \textperiodcentered{} Czytanie odpowiedzi}}\\cytowania regexem z~nawiasów \kod{[2]}, \kod{[1, 3]}; odmowa po rdzeniu zdania po normalizacji tekstu.};
+  \node[r=zie] at (0,-2.5) {\textbf{\textcolor{zie}{3 \textperiodcentered{} Metryki}}\\precyzja (ile cytatów trafnych), pełność (ile trafnych z~kontekstu zacytowano), token F1 vs pasaż, poprawne i~fałszywe odmowy.};
+  \node[r=zie] at (13.0,-2.5) {\textbf{\textcolor{zie}{4 \textperiodcentered{} Kontekst}}\\więcej dokumentów = niższa precyzja; brak \emph{lost in the middle} przy krótkim kontekście; brak odmów bez trafnego pasażu; dystraktor słaby.};
+  \node[r=zie] at (0,-5.0) {\textbf{\textcolor{zie}{5 \textperiodcentered{} Ewaluacja}}\\pełność 0,90 \textperiodcentered{} precyzja 0,63 \textperiodcentered{} F1 0,50 \textperiodcentered{} fałszywe odmowy 0 \textperiodcentered{} poprawne odmowy tylko 0,32 (5/5 spoza dziedziny, 3/20 ,,prawie na temat'').};
+  \node[r=fio] at (13.0,-5.0) {\textbf{\textcolor{fio}{6 \textperiodcentered{} Pamięć}}\\8 mld $\times$ 2 B $\approx$ 15 GiB $>$ T4; 4-bit $\to$ 5,6 GiB; \kod{auto} przenosi warstwy na CPU (9$\times$ wolniej), \kod{cuda} kończy się OOM; chat $\approx$ instruct.};
+  \node[r=fio] at (0,-7.5) {\textbf{\textcolor{fio}{7 \textperiodcentered{} Bez \kod{pipeline}}}\\\kod{apply\_chat\_template} $\to$ \kod{generate} $\to$ odcięcie prompta $\to$ \kod{decode}; wynik identyczny (deterministyczne dekodowanie zachłanne).};
+  \node[r=fio] at (13.0,-7.5) {\textbf{\textcolor{fio}{8 \textperiodcentered{} Atencja}}\\\kod{sdpa} ok.\ 18\% szybsze i~oszczędniejsze ($-$34\% pamięci przy 10 dokumentach), bo nie tworzy pełnej macierzy $n\times n$; FlashAttention-2 wymaga GPU Ampere+.};
+\end{tikzpicture}
+\end{center}
+
+\vspace{6pt}
+\begin{center}
+\begin{tikzpicture}
+  \node[draw=cya,fill=cya!8!card,rounded corners=8pt,line width=1pt,text width=25.2cm,inner sep=11pt,font=\normalsize,text=fg,align=left] {%
+  {\bfseries\textcolor{cya}{Lab 5 w~jednym zdaniu}}\\[4pt]
+  Podłączyliśmy polski model PLLuM-8B do wyszukiwarki z~labu 4 w~pełny system RAG z~cytowaniami, zmierzyliśmy, że dobrze
+  cytuje, gdy ma trafny dokument, ale rzadko odmawia, gdy dokumenty są tylko ,,prawie na temat'', i~zobaczyliśmy, jak generator
+  działa od środka: kwantyzacja, rozmieszczenie warstw, ręczne \kod{generate} i~implementacje atencji.};
+\end{tikzpicture}
+\end{center}
+
+\end{document}

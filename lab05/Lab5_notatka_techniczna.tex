@@ -1,0 +1,1138 @@
+% Lab 5 – RAG 2: generator — notatka techniczna (praktyczne informacje)
+% Kompilacja: pdflatex Lab5_notatka_techniczna.tex (dwa razy, dla spisu treści)
+\documentclass[11pt,a4paper]{article}
+
+% ---------- język i czcionki ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[polish]{babel}
+\usepackage{microtype}
+
+% ---------- układ strony ----------
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{parskip}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Lab 5 -- RAG 2: generator}
+\fancyhead[R]{\small Notatka techniczna}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- matematyka, tabele, kolory ----------
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\definecolor{akcent}{HTML}{1F4E79}
+\definecolor{retr}{HTML}{2E75B6}
+\definecolor{gen}{HTML}{D35400}
+\definecolor{ok}{HTML}{1E8449}
+\definecolor{zle}{HTML}{C0392B}
+\definecolor{fu}{HTML}{6C3483}
+\definecolor{kodtlo}{HTML}{F5F7FA}
+\definecolor{kodkom}{HTML}{6A737D}
+\definecolor{kodstr}{HTML}{A31515}
+\definecolor{kodkw}{HTML}{0033B3}
+
+\usepackage[colorlinks=true,linkcolor=akcent,urlcolor=retr]{hyperref}
+
+% ---------- ramki ----------
+\usepackage[most]{tcolorbox}
+\newtcolorbox{intuicja}[1][Intuicja]{enhanced,breakable,colback=retr!5,colframe=retr,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{uwaga}[1][Uwaga]{enhanced,breakable,colback=zle!5,colframe=zle,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{wlab}[1][Wynik z labu]{enhanced,breakable,colback=ok!5,colframe=ok,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{definicja}[1]{enhanced,breakable,colback=akcent!4,colframe=akcent,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+\newtcolorbox{praktyka}[1][W praktyce]{enhanced,breakable,colback=fu!5,colframe=fu,
+  fonttitle=\bfseries,title={#1},left=6pt,right=6pt,top=4pt,bottom=4pt}
+
+% ---------- kod ----------
+\usepackage{listings}
+\lstdefinestyle{py}{
+  language=Python,
+  backgroundcolor=\color{kodtlo},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{kodkw}\bfseries,
+  commentstyle=\color{kodkom}\itshape,
+  stringstyle=\color{kodstr},
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{black!15},
+  framesep=4pt,
+  xleftmargin=6pt,xrightmargin=6pt,
+  columns=fullflexible,
+  keepspaces=true,
+  extendedchars=true,
+  literate={ą}{{\k{a}}}1 {ć}{{\'c}}1 {ę}{{\k{e}}}1 {ł}{{\l{}}}1 {ń}{{\'n}}1
+           {ó}{{\'o}}1 {ś}{{\'s}}1 {ź}{{\'z}}1 {ż}{{\.z}}1
+           {Ą}{{\k{A}}}1 {Ć}{{\'C}}1 {Ę}{{\k{E}}}1 {Ł}{{\L{}}}1 {Ń}{{\'N}}1
+           {Ó}{{\'O}}1 {Ś}{{\'S}}1 {Ź}{{\'Z}}1 {Ż}{{\.Z}}1 {–}{{--}}1,
+}
+\lstset{style=py}
+\newcommand{\kod}[1]{\texttt{#1}}
+
+\title{\vspace{-1.2cm}\textbf{\color{akcent}Lab 5 -- RAG 2: generator}\\[4pt]
+\large Notatka techniczna: co jest czym, jak działa i~dlaczego -- praktycznie}
+\author{Podstawy wielkich modeli językowych z zastosowaniami -- EiTI PW}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\begin{center}
+\begin{minipage}{0.92\textwidth}
+\small\textbf{O czym jest ta notatka.} To praktyczny przewodnik techniczny po labie 5:
+\emph{każdy} parametr, funkcja i~komunikat, który pojawił się w~notatniku, z~wyjaśnieniem, co
+robi, dlaczego jest ustawiony tak, a~nie inaczej, i~co by się stało przy innym ustawieniu.
+Wszystkie liczby pochodzą z~mojego uruchomienia (Google Colab, Tesla T4, PyTorch 2.14,
+\kod{transformers} 4.57).
+
+\smallskip
+\textbf{Układ.} \emph{Część I} -- środowisko, modele i~dane. \emph{Część II} -- generator od
+środka (pamięć, kwantyzacja, wczytywanie, szablon czatu, generacja, atencja). \emph{Część III}
+-- retriever i~metryki. \emph{Część IV} -- zadania 1--8: kod, działanie, wyniki, pułapki.
+\emph{Część V} -- problemy i~rozwiązania, ściąga i~słowniczek.
+Schematy i~wykresy są w~notatce graficznej (\emph{Lab5\_notatka\_graficzna.pdf}).
+\end{minipage}
+\end{center}
+
+\begin{tcolorbox}[enhanced,colback=ok!6,colframe=ok,fonttitle=\bfseries,
+  title={Na czym praktycznie polegał ten lab},left=8pt,right=8pt,top=6pt,bottom=6pt]
+W~labie 4 zbudowaliśmy wyszukiwarkę, która dla pytania znajduje kilka pasujących fragmentów tekstu.
+W~labie 5 \textbf{dołożyliśmy do niej model językowy} (polski PLLuM-8B): dostaje pytanie i~znalezione
+fragmenty, pisze odpowiedź własnymi słowami i~wskazuje numerami \kod{[1]}, \kod{[2]}, z~którego
+fragmentu wziął informację, a~gdy odpowiedzi w~nich nie ma -- ma napisać ,,Nie udało mi się odnaleźć
+odpowiedzi na pytanie''. Bazą wiedzy było FAQ Allegro, w~którym wiadomo, który fragment jest poprawną
+odpowiedzią na które pytanie, więc dało się \textbf{automatycznie sprawdzić}, czy model cytuje właściwe
+źródło i~czy odmawia wtedy, kiedy powinien. W~praktyce: napisałem funkcje budujące prompt, wyciągające
+cytowania i~wykrywające odmowę oraz liczące metryki, a~potem testowałem model na różnych zestawach
+dokumentów (więcej/mniej, inna kolejność, bez poprawnego, z~,,podpuchą''). W~drugiej części sprawdziłem,
+jak model działa od środka na GPU: ile zajmuje pamięci z~kwantyzacją i~bez niej, jak generować odpowiedź
+bez gotowego \kod{pipeline} i~która implementacja atencji jest szybsza.
+\end{tcolorbox}
+
+{\small\tableofcontents}
+\newpage
+
+% =====================================================================
+\section*{Jak to naprawdę działa od środka -- jedno pytanie krok po kroku}
+\addcontentsline{toc}{section}{Jak to naprawdę działa od środka (jedna strona)}
+% =====================================================================
+Prześledźmy, co dzieje się w~komputerze od wpisania pytania ,,Jak odebrać paszport?'' do liczby
+w~tabeli wyników. Cały system to trzy zwykłe funkcje Pythona i~jeden duży model.
+
+\begin{enumerate}[leftmargin=*,itemsep=3pt,label=\textbf{\arabic*.}]
+\item \textbf{Pytanie staje się wektorem.} Retriever (\kod{mmlw-roberta-base}) dostaje tekst
+  z~prefiksem \kod{"zapytanie: "} i~zamienia go na 768 liczb. Wszystkie 921 pasaży FAQ zostały tak
+  samo zamienione na wektory wcześniej (raz, na początku). Wektory są znormalizowane, więc iloczyn
+  skalarny = cosinus podobieństwa: jedno mnożenie macierzy daje 921 wyników, \kod{torch.topk} wybiera
+  $k$ najlepszych. Model językowy jeszcze nic nie zrobił.
+\item \textbf{Z pasaży powstaje tekst prompta.} Szablon Jinja wkleja pasaże jako ,,Dokument: 1'',
+  ,,Dokument: 2''\ldots{}, dopisuje instrukcję (odpowiadaj tylko z~dokumentów, cytuj \kod{[n]}, inaczej
+  napisz stałe zdanie odmowy) i~pytanie na końcu. To nadal \emph{zwykły string}.
+\item \textbf{String staje się liczbami.} \kod{apply\_chat\_template} owija wiadomości w~znaczniki,
+  na których model był trenowany (\kod{[INST]\ldots[/INST]}), a~tokenizer tnie tekst na kawałki słów
+  i~zamienia każdy na numer ze słownika 128\,256 pozycji. Wychodzi tensor 665 liczb całkowitych.
+\item \textbf{Model liczy jeden następny token.} Każdy numer zamienia się na wektor 4096 liczb
+  (tabela \kod{embed\_tokens}). Te 665 wektorów przechodzi przez 32 identyczne bloki. W~każdym
+  \emph{atencja} pozwala pozycji ,,zajrzeć'' do wszystkich wcześniejszych pozycji (tak słowo
+  ,,odebrać'' łączy się z~,,paszport'' i~z~treścią dokumentów), a~\emph{MLP} przetwarza każdą pozycję
+  osobno. Wynik bloku jest \emph{dodawany} do wejścia (strumień rezydualny). Wagi są zapisane w~4 bitach.
+  Przed każdym mnożeniem bitsandbytes rozpakowuje blok 64 wag do fp16 (poziom NF4 $\times$ skala bloku)
+  i~liczy na GPU w~fp16. Na końcu \kod{lm\_head} zamienia wektor \emph{ostatniej} pozycji na 128\,256
+  liczb (logitów) -- po jednej dla każdego tokenu słownika.
+\item \textbf{Wybór tokenu i~pętla.} Przy \kod{do\_sample=False} bierzemy token o~największym logicie
+  (argmax), np.\ ,,Aby''. Doklejamy go na koniec i~liczymy następny token. Pierwszy krok (\emph{prefill})
+  przetwarza cały prompt naraz i~zapisuje klucze/wartości atencji w~\textbf{KV cache} (128 KiB na token).
+  Każdy kolejny krok (\emph{decode}) liczy już tylko \emph{jedną} nową pozycję i~czyta resztę z~cache.
+  Pętla kończy się na tokenie końca albo po \kod{max\_new\_tokens}. U~mnie było 128 kroków, ok.\ 12--15
+  tokenów/s. Ponieważ nie ma losowania, ten sam prompt daje zawsze tę samą odpowiedź (stąd \kod{True}
+  w~zadaniu 7).
+\item \textbf{Liczby z~powrotem w~tekst.} \kod{decode} zamienia nowe numery tokenów na tekst (prompt
+  odcinamy). Model ,,cytuje'' tylko dlatego, że w~prompcie kazano mu pisać \kod{[n]} i~dokumenty były
+  ponumerowane. Nie ma żadnego osobnego mechanizmu źródeł: \kod{[2]} to dla modelu kolejne tokeny jak
+  każde inne.
+\item \textbf{Ocena to zwykły tekst + qrels.} Regex wyciąga z~odpowiedzi numery w~nawiasach i~szuka
+  zdania odmowy. Numer \kod{[n]} zamieniamy na id pasażu (\kod{doc\_ids[n-1]}) i~sprawdzamy w~qrels,
+  czy był trafny. Tak powstaje precyzja, pełność, F1 i~odsetek odmów. Model \emph{nie wie}, czy
+  odpowiada dobrze: odmówi tylko, gdy dokumenty wyraźnie nie pasują (stąd 5/5 odmów poza dziedziną,
+  ale 3/20 przy dokumentach ,,prawie na temat'').
+\end{enumerate}
+
+\begin{intuicja}[Dlaczego GPU i~kwantyzacja są tu kluczowe]
+Każdy krok decode musi \emph{przeczytać wszystkie wagi} modelu z~pamięci GPU. Prędkość generacji
+zależy więc głównie od tego, ile bajtów trzeba przeczytać i~skąd. W~fp16 to $8{,}03$ mld $\times$ 2~B
+$\approx$ 15~GiB, czyli więcej niż 14,56~GiB T4. Z~\kod{device\_map="cuda"} kończy się to OOM,
+a~z~\kod{"auto"} część warstw ląduje w~RAM i~przy \emph{każdym} tokenie jedzie przez PCIe (9$\times$
+wolniej). W~4 bitach model zajmuje 5,6~GiB, mieści się cały i~zostaje miejsce na KV cache i~aktywacje.
+Atencja \kod{sdpa} liczy to samo co \kod{eager}, ale nie trzyma w~pamięci pełnej macierzy
+$n\times n$, więc przy dłuższym kontekście RAG jest szybsza i~oszczędniejsza.
+\end{intuicja}
+\newpage
+
+% #####################################################################
+\part{Środowisko, modele i dane}
+% #####################################################################
+
+\section{Gdzie i~jak uruchamiać lab}
+
+\subsection{Wymagania sprzętowe}
+Lab wymaga GPU NVIDIA z~ok.\ 15 GB pamięci -- w~praktyce \textbf{Google Colab z~GPU T4}.
+Dlaczego nie lokalnie (RTX 4050 Laptop, 6 GB):
+\begin{itemize}
+  \item model 8B w~4-bit to 5,6 GiB, retriever 0,25 GiB, a~generacja potrzebuje kolejnych
+        0,3--0,6 GiB -- na 6 GB brakuje miejsca,
+  \item zadanie 6 wczytuje model bez kwantyzacji (ok.\ 15 GiB),
+  \item trzeba pobrać dwa checkpointy po ok.\ 16 GB (instruct i~chat).
+\end{itemize}
+
+\subsection{Tryb \kod{FAST\_MODE} -- pisanie kodu bez GPU}
+Notatnik ma wbudowany tryb testowy. Gdy zmienna środowiskowa \kod{FAST\_MODE=1}:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lLL}
+\toprule
+& \textbf{Normalnie (Colab T4)} & \textbf{\kod{FAST\_MODE} (CPU/laptop)} \\
+\midrule
+Generator & PLLuM-8B-instruct, 4-bit & SmolLM2-135M-Instruct, fp32, bez kwantyzacji \\
+Retriever & \kod{mmlw-retrieval-roberta-base} (polski) & \kod{all-MiniLM-L6-v2} (angielski) \\
+\kod{MAX\_NEW\_TOKENS} & 256 & 16 \\
+Liczba pytań (zad.\ 4 / 5) & 5 / 30 + 5 & 2 / 6 + 2 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Komórka konfiguracji czyta
+\begin{center}\kod{FAST\_MODE = os.environ.get("FAST\_MODE", "0") == "1"}\end{center}
+więc zmienną trzeba ustawić \textbf{przed} nią, w~osobnej komórce:
+
+\begin{lstlisting}
+import os
+os.environ["FAST_MODE"] = "1"   # TYLKO lokalnie – w Colabie tę komórkę usuń
+\end{lstlisting}
+
+\begin{praktyka}[Mój przepływ pracy (polecam)]
+\begin{enumerate}
+  \item \textbf{Lokalnie, \kod{FAST\_MODE}:} napisanie zadań 1--5 (czysty Python: szablon, regexy,
+        metryki, operacje na listach) i~przejście wszystkich testów. Odpowiedzi małego modelu są
+        bezwartościowe (przepisuje prompt), ale kod się wykonuje.
+  \item \textbf{Colab, T4:} usunięcie komórki z~\kod{FAST\_MODE}, uruchomienie całości na prawdziwym
+        modelu, obserwacje do zadań 4--5, cała część B.
+  \item Obserwacje wpisywać \textbf{w~Colabie}, bo na koniec pobiera się stamtąd \kod{.ipynb}
+        (\emph{Plik $\to$ Pobierz $\to$ .ipynb}), który nadpisuje lokalny plik.
+\end{enumerate}
+GPU w~Colabie jest limitowane (darmowe konto). Limit odnawia się zwykle po kilkunastu--24 h;
+alternatywa to Kaggle Notebooks (ok.\ 30 h GPU tygodniowo).
+\end{praktyka}
+
+\subsection{Biblioteki i~wersje}
+Pierwsza komórka instaluje przypięte wersje:
+\begin{lstlisting}
+%pip install -q "transformers==4.57.*" "accelerate==1.11.*" "bitsandbytes==0.48.*" "sentence-transformers==5.1.*"
+\end{lstlisting}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Pakiet} & \textbf{Do czego w~labie} \\
+\midrule
+\kod{transformers} & modele (\kod{AutoModelForCausalLM}), tokenizery, \kod{pipeline}, \kod{generate} \\
+\kod{accelerate} & rozkładanie warstw na urządzenia (\kod{device\_map="auto"}), offload na CPU \\
+\kod{bitsandbytes} & kwantyzacja 4-bit NF4 (\kod{BitsAndBytesConfig}); działa tylko na GPU CUDA \\
+\kod{sentence-transformers} & retriever (bi-encoder) -- \kod{SentenceTransformer.encode} \\
+\kod{jinja2} & renderowanie szablonu prompta (instaluje się razem z~PyTorchem) \\
+\kod{huggingface\_hub} & \kod{hf\_hub\_download} -- pobieranie plików zbioru allegro-faq \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Ziarno losowości.} \kod{SEED = 42} ustawiane w~\kod{random}, \kod{numpy}, \kod{torch}
+i~\kod{transformers.set\_seed}. Generacja i~tak jest zachłanna (deterministyczna), ale ziarno ustala
+np.\ losowanie pytań do ewaluacji (\kod{random.Random(SEED).sample}).
+
+\section{Modele i~dane}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Element} & \textbf{Szczegóły} \\
+\midrule
+Generator & \kod{CYFRAGOVPL/Llama-PLLuM-8B-instruct-2412} -- polski model na bazie Llama~3.1~8B
+            (licencja Llama 3.1, bez ograniczonego dostępu). 8,03 mld parametrów, 32 warstwy dekodera,
+            32 głowy atencji, 8 głów K/V (GQA), wymiar ukryty 4096, słownik 128\,256 tokenów. \\
+Model chat (zad.\ 6) & \kod{CYFRAGOVPL/Llama-PLLuM-8B-chat-2412} -- ta sama architektura, inne dostrojenie. \\
+Retriever & \kod{sdadas/mmlw-retrieval-roberta-base} -- polski bi-encoder (768 wymiarów),
+            wymaga prefiksu zapytania \kod{"zapytanie: "}. \\
+Baza wiedzy & \kod{piotr-rybak/poleval2022-passage-retrieval-dataset}, podzbiór \kod{allegro-faq}:
+              921 pasaży FAQ Allegro, 900 pytań testowych, qrels (które pasaże są trafne). \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Przypięte rewizje (\kod{revision})}
+Każdy model i~zbiór jest wczytywany z~konkretnym \kod{revision} -- to \textbf{hash commita
+repozytorium} na Hugging Face Hub, np.\ \kod{MODEL\_REVISION = "57af3ddd\ldots"}.
+
+\begin{intuicja}[Dlaczego to ważne]
+Repozytoria na HF Hub to repozytoria git -- autor może podmienić wagi, tokenizer albo szablon czatu.
+Bez \kod{revision} pobierasz ,,najnowszą'' wersję i~wyniki mogą się zmienić z~dnia na dzień.
+Z~\kod{revision} masz gwarancję, że uruchamiasz dokładnie to samo co prowadzący.
+\end{intuicja}
+
+\subsection{Pliki zbioru allegro-faq}
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Plik} & \textbf{Format i~użycie} \\
+\midrule
+\kod{passages.jl} & JSON Lines: \kod{\{"id": ..., "text": ...\}} $\to$ słownik \kod{passages[id] = text} \\
+\kod{questions-test.jl} & JSON Lines z~pytaniami $\to$ \kod{questions[id] = text} \\
+\kod{pairs-test.tsv} & TSV z~nagłówkiem: \kod{qid \textbackslash t pid \textbackslash t score} $\to$
+   \kod{qrels[qid][pid] = score} (\kod{defaultdict(dict)}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Pliki pobiera
+\begin{center}\kod{hf\_hub\_download(EVAL\_REPO, "allegro-faq/<plik>", repo\_type="dataset", revision=...)}\end{center}
+-- trafiają do lokalnej pamięci podręcznej HF (\kod{\textasciitilde/.cache/huggingface}), więc kolejne
+uruchomienia nie pobierają ich ponownie. Tak samo działają wagi modeli.
+
+% #####################################################################
+\part{Generator od środka}
+% #####################################################################
+
+\section{Pamięć GPU -- jak ją liczyć i~mierzyć}
+
+\subsection{Arytmetyka pamięci}
+\begin{definicja}{Zasada podstawowa}
+pamięć na wagi $=$ liczba parametrów $\times$ bajty na parametr.
+\end{definicja}
+
+\begin{center}
+\begin{tabular}{lccr}
+\toprule
+\textbf{Format} & \textbf{Bity} & \textbf{Bajty/param.} & \textbf{Model 8,03 mld} \\
+\midrule
+fp32 & 32 & 4 & 32,1 GB $\approx$ 29,9 GiB \\
+fp16 / bf16 & 16 & 2 & 16,1 GB $\approx$ \textbf{15,0 GiB} \\
+int8 & 8 & 1 & 8,0 GB $\approx$ 7,5 GiB \\
+NF4 (4-bit) & 4 & 0,5 (+ skale) & zmierzone: \textbf{5,63 GiB} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{GB a~GiB.} GB $=10^9$ B, GiB $=2^{30}$ B $\approx 1{,}074$ GB. PyTorch raportuje w~GiB
+(dzielimy przez \kod{2**30}). Tesla T4 ma 15 GB, czyli \textbf{14,56 GiB} dostępnych dla PyTorcha.
+
+\paragraph{Skąd dokładnie 5,63 GiB w~4-bit.} Nie wszystko jest kwantyzowane:
+\begin{itemize}
+  \item warstwy liniowe (atencja i~MLP, ok.\ 6,98 mld parametrów) -- 4 bity $=$ 0,5 B na wagę plus
+        skala (\emph{absmax}) w~fp32 na każdy blok 64 wag ($4/64 = 0{,}0625$ B na wagę)
+        $\Rightarrow \approx 3{,}93$ GB,
+  \item macierz embeddingów i~\kod{lm\_head} (2 $\times$ 128\,256 $\times$ 4096 $\approx$ 1,05 mld parametrów)
+        zostają w~fp16 $\Rightarrow \approx 2{,}10$ GB,
+  \item razem $\approx 6{,}03$ GB $\approx$ \textbf{5,6 GiB} -- zgadza się z~pomiarem.
+\end{itemize}
+
+\subsection{Co jeszcze zajmuje pamięć podczas generacji}
+\begin{itemize}
+  \item \textbf{Pamięć podręczna KV (\emph{KV cache})} -- dla każdego tokenu (prompt + wygenerowane)
+        każda warstwa zapamiętuje wektory kluczy i~wartości:
+        \[
+          2\ (K,V) \times 32\ \text{warstwy} \times 8\ \text{głów K/V} \times 128\ \text{wymiar głowy}
+          \times 2\ \text{B} = 128\ \text{KiB na token}.
+        \]
+        Prompt 665 + 256 nowych tokenów $\approx$ 115 MiB; 1201 + 256 $\approx$ 182 MiB. Rośnie
+        \textbf{liniowo} z~długością.
+  \item \textbf{Aktywacje} -- wyniki pośrednie warstw podczas prefillu (cały prompt naraz).
+  \item \textbf{Macierz atencji} -- w~implementacji \kod{eager} pełna macierz $n\times n$ na głowę
+        (rośnie \textbf{kwadratowo}), patrz sekcja~\ref{sec:atencja}.
+\end{itemize}
+
+\subsection{Narzędzia do pomiaru i~zwalniania pamięci}
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Funkcja} & \textbf{Co robi} \\
+\midrule
+\kod{torch.cuda.memory\_allocated()} & bajty zajęte \emph{teraz} przez żywe tensory \\
+\kod{torch.cuda.max\_memory\_allocated()} & szczyt od startu lub od ostatniego resetu \\
+\kod{torch.cuda.reset\_peak\_memory\_stats()} & zeruje licznik szczytu -- wywołać \emph{przed} pomiarem \\
+\kod{torch.cuda.memory\_reserved()} & pamięć zarezerwowana przez alokator PyTorcha (z~pamięcią podręczną) \\
+\kod{torch.cuda.empty\_cache()} & oddaje nieużywaną zarezerwowaną pamięć sterownikowi \\
+\kod{gc.collect()} & wymusza odśmiecanie obiektów Pythona (cykle referencji) \\
+\kod{torch.cuda.get\_device\_properties(0).total\_memory} & całkowita pamięć GPU (T4: 14,56 GiB) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Funkcja z~notatnika:
+\begin{lstlisting}
+def free_gpu_memory(*names):
+    """Usuwa podane zmienne globalne (np. "pipe", "model") i zwalnia pamięć GPU."""
+    for name in names:
+        globals().pop(name, None)       # usuń referencję (bez błędu, gdy jej nie ma)
+    gc.collect()                        # sprzątnij obiekty bez referencji
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()        # oddaj pamięć z pamięci podręcznej alokatora
+        print(f"Pamięć GPU zajęta przez tensory: {torch.cuda.memory_allocated() / 2**30:.2f} GiB")
+\end{lstlisting}
+
+\begin{uwaga}[Kiedy pamięć nie wraca]
+Tensor zostaje w~pamięci, dopóki \emph{cokolwiek} na niego wskazuje. Typowe pułapki: druga zmienna
+wskazująca na model (np.\ \kod{m = pipe.model}), wynik ostatniej komórki w~\kod{Out[...]}, ślad
+nieobsłużonego wyjątku (\kod{sys.last\_traceback}). Jeśli \kod{free\_gpu\_memory} nie pokazuje
+ok.\ 0,25 GiB (sam retriever), najprościej zrestartować sesję.
+\end{uwaga}
+
+\section{Kwantyzacja: \kod{BitsAndBytesConfig}}
+
+\begin{lstlisting}
+QUANT_CONFIG = BitsAndBytesConfig(
+    load_in_4bit=True,                     # wagi warstw liniowych w 4 bitach
+    bnb_4bit_quant_type="nf4",             # format NF4 (NormalFloat4)
+    bnb_4bit_compute_dtype=torch.float16,  # obliczenia w fp16 (T4 nie ma bf16)
+)
+MODEL_DTYPE = torch.float16                # typ pozostałych tensorów
+\end{lstlisting}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Parametr} & \textbf{Znaczenie} \\
+\midrule
+\kod{load\_in\_4bit=True} & warstwy \kod{nn.Linear} zamieniane na \kod{Linear4bit}; wagi przechowywane w~4 bitach \\
+\kod{bnb\_4bit\_quant\_type="nf4"} & NF4: 16 poziomów rozłożonych wg kwantyli rozkładu normalnego (wagi sieci są
+   w~przybliżeniu normalne, więc poziomy są tam, gdzie jest najwięcej wag); alternatywa \kod{"fp4"} \\
+\kod{bnb\_4bit\_compute\_dtype} & w~jakim typie liczyć: przed mnożeniem wagi są \emph{dekwantyzowane} do fp16 \\
+\kod{bnb\_4bit\_use\_double\_quant} & (nieużyte, domyślnie \kod{False}) kwantyzuje też skale bloków -- oszczędza ok.\ 0,4 bita na parametr (ok.\ 0,3 GiB dla tego modelu) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{intuicja}[Jak działa NF4 w~skrócie]
+Wagi dzielone są na bloki po 64. Dla bloku liczona jest skala $s=\max|w|$, każda waga jest dzielona
+przez $s$ (zakres $[-1,1]$) i~zaokrąglana do najbliższego z~16 poziomów NF4 (4 bity $=$ indeks poziomu).
+Przy obliczeniach: $w \approx s \cdot \text{poziom}[\text{indeks}]$. Błąd zaokrąglenia jest mały,
+więc jakość odpowiedzi prawie się nie zmienia, a~pamięć spada ok.\ 4$\times$ względem fp16.
+\end{intuicja}
+
+\paragraph{fp16 vs bf16 na T4.} Oba formaty mają 16 bitów, ale inaczej je dzielą: fp16 -- 5 bitów
+wykładnika i~10 mantysy (większa precyzja, mały zakres), bf16 -- 8 bitów wykładnika i~7 mantysy
+(zakres jak fp32). T4 (architektura Turing) \textbf{nie obsługuje sprzętowo bf16}, dlatego wszędzie
+jest \kod{torch.float16}.
+
+\paragraph{Kwantyzacja odbywa się przy wczytywaniu.} Na dysk pobiera się pełny checkpoint fp16
+(4 pliki \kod{.safetensors}, ok.\ 16 GB), a~konwersja do NF4 następuje warstwa po warstwie podczas
+\kod{from\_pretrained}. Dlatego pierwsze wczytanie trwa długo (u~mnie 410 s z~pobieraniem),
+a~kolejne ok.\ 70 s.
+
+\section{Wczytywanie modelu: \kod{pipeline} i~\kod{from\_pretrained}}
+
+\subsection{Przez \kod{pipeline} (część A, zadanie 6)}
+\begin{lstlisting}
+pipe = transformers.pipeline(
+    "text-generation",                  # zadanie: generacja tekstu (model przyczynowy)
+    model=MODEL_NAME,
+    revision=MODEL_REVISION,
+    dtype=MODEL_DTYPE,                  # w 4.57 'dtype' zastępuje dawne 'torch_dtype'
+    model_kwargs={"quantization_config": QUANT_CONFIG},  # przekazywane do from_pretrained
+    device_map="auto",
+)
+\end{lstlisting}
+
+\subsection{Natywnie (zadania 7--8)}
+\begin{lstlisting}
+tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME, revision=MODEL_REVISION)
+model = AutoModelForCausalLM.from_pretrained(
+    MODEL_NAME, revision=MODEL_REVISION,
+    quantization_config=QUANT_CONFIG, dtype=MODEL_DTYPE,
+    device_map="auto",
+    attn_implementation="sdpa",         # zadanie 8: "eager" / "sdpa" / "flash_attention_2"
+)
+model.eval()                            # tryb wnioskowania (wyłącza dropout)
+\end{lstlisting}
+
+\subsection{\kod{device\_map} -- gdzie trafiają warstwy}
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Wartość} & \textbf{Zachowanie} \\
+\midrule
+\kod{"auto"} & \kod{accelerate} układa warstwy kolejno na GPU, aż skończy się miejsce (z~zapasem na aktywacje),
+              resztę na CPU, a~w~ostateczności na dysk. Model \emph{zawsze} się wczyta, ale może być wolny. \\
+\kod{"cuda"} / \kod{"cuda:0"} & wszystko na GPU; jeśli się nie zmieści -- \kod{CUDA out of memory} \\
+\kod{"cpu"} & wszystko na CPU (bardzo wolno; bitsandbytes 4-bit wymaga GPU) \\
+słownik & ręcznie: \kod{\{"model.embed\_tokens": 0, \ldots, "lm\_head": "cpu"\}} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Rozmieszczenie po wczytaniu: \kod{model.hf\_device\_map} (przy \kod{pipeline}: \kod{pipe.model.hf\_device\_map}),
+np.\ \kod{\{'model.embed\_tokens': 0, 'model.layers.0': 0, \ldots, 'lm\_head': 'cpu'\}}, gdzie \kod{0} to GPU nr 0.
+
+\begin{intuicja}[Co oznacza ,,Some parameters are on the meta device because they were offloaded to the cpu'']
+Moduły przeniesione na CPU są w~modelu reprezentowane przez ,,puste'' tensory na urządzeniu
+\kod{meta} (bez danych), a~prawdziwe wagi leżą w~RAM. \kod{accelerate} dokleja do nich \emph{hooki}:
+przy każdym przejściu w~przód wagi są kopiowane na GPU, liczone i~zwalniane. Stąd ogromne spowolnienie.
+\end{intuicja}
+
+\begin{wlab}[Wyniki z~zadania 6]
+\begin{tabularx}{\linewidth}{lccL}
+\toprule
+\textbf{Wariant} & \textbf{Pamięć GPU} & \textbf{32 tokeny} & \textbf{Uwagi} \\
+\midrule
+4-bit, \kod{auto} & 5,63 GiB & 2,6 s & wszystko na GPU \\
+fp16, \kod{auto} & 12,60 GiB & 24,4 s & \kod{layers.28--31}, \kod{norm}, \kod{rotary\_emb}, \kod{lm\_head} na CPU \\
+fp16, \kod{cuda} & -- & -- & OOM po 3/4 checkpointu (134 s) \\
+\bottomrule
+\end{tabularx}
+\end{wlab}
+
+\section{Tokenizer i~szablon czatu}
+
+\subsection{Jinja w~pigułce}
+Jinja to język szablonów tekstowych. W~labie używamy go dwa razy: do prompta RAG (zad.\ 1)
+i~-- pośrednio -- w~szablonie czatu tokenizera.
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Składnia} & \textbf{Znaczenie} \\
+\midrule
+\kod{\{\{ zmienna \}\}} & wstaw wartość \\
+\kod{\{\% for x in lista \%\} \ldots{} \{\% endfor \%\}} & pętla \\
+\kod{\{\{ loop.index \}\}} & numer iteracji od 1 (\kod{loop.index0} -- od 0) \\
+\kod{\{\% if warunek \%\} \ldots{} \{\% endif \%\}} & warunek \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Renderowanie: \kod{jinja2.Template(RAG\_TEMPLATE).render(docs=docs, question=q)}. Wartości są
+wstawiane \emph{jako tekst} i~nie są ponownie interpretowane -- dokument zawierający
+\kod{\{\{ to\_nie\_szablon \}\}} trafi do prompta bez zmian (sprawdza to test zadania 1).
+
+\subsection{\kod{apply\_chat\_template}}
+Model czatowy był trenowany na tekście w~określonym formacie ze znacznikami ról. Szablon czatu
+(zapisany w~\kod{tokenizer\_config.json}) zamienia listę wiadomości w~ten format.
+
+\begin{lstlisting}
+inputs = tokenizer.apply_chat_template(
+    messages,                    # [{"role": "system", ...}, {"role": "user", ...}]
+    add_generation_prompt=True,  # dopisz znacznik "teraz pisze asystent"
+    tokenize=True,               # (domyślnie) zwróć tokeny, nie tekst
+    return_tensors="pt",         # tensory PyTorch
+    return_dict=True,            # słownik: input_ids + attention_mask
+).to(model.device)
+\end{lstlisting}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Parametr} & \textbf{Po co} \\
+\midrule
+\kod{tokenize=False} & zwraca tekst -- do podejrzenia, jak wygląda wejście (komórka z~\kod{chat\_text}) \\
+\kod{add\_generation\_prompt} & bez tego model może zacząć ,,kontynuować'' wiadomość użytkownika zamiast odpowiadać \\
+\kod{return\_dict=True} & daje też \kod{attention\_mask}, którą \kod{generate} chce dostać razem z~\kod{input\_ids} \\
+\kod{.to(model.device)} & dane muszą być na tym samym urządzeniu co pierwsza warstwa modelu \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Szablon PLLuM-2412.} Format w~stylu Mistrala/Llama-2:
+\begin{center}\kod{<|begin\_of\_text|>[INST]\{system\}\textbackslash n\textbackslash n\{user\}[/INST]}\end{center}
+Nie ma osobnego
+miejsca na rolę \kod{system} -- jej treść jest doklejana na początek wiadomości użytkownika.
+Model chat ma \emph{ten sam} szablon. Prompt z~2 dokumentami: \textbf{665 tokenów}, z~10: \textbf{1201}.
+
+\section{Generacja: \kod{model.generate}}
+
+\subsection{Parametry}
+\begin{lstlisting}
+with torch.no_grad():                 # bez gradientów: mniej pamięci, szybciej
+    output_ids = model.generate(
+        **inputs,                     # input_ids + attention_mask
+        max_new_tokens=256,           # limit NOWYCH tokenów (bez prompta)
+        min_new_tokens=256,           # (zad. 8) wymuś dokładnie 256 – ignoruj token końca
+        do_sample=False,              # dekodowanie zachłanne
+        temperature=None, top_p=None, # usuń parametry próbkowania z generation_config
+        pad_token_id=tokenizer.eos_token_id,
+    )
+\end{lstlisting}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Parametr} & \textbf{Co robi i~dlaczego tak} \\
+\midrule
+\kod{max\_new\_tokens} & ile tokenów maksymalnie dopisać. Generacja kończy się wcześniej, gdy model wygeneruje
+   token końca (w~zad.\ 7: 128 tokenów zamiast 256) \\
+\kod{min\_new\_tokens} & blokuje token końca, dopóki nie powstanie tyle tokenów -- w~zad.\ 8 każdy pomiar robi
+   dokładnie tę samą pracę \\
+\kod{do\_sample=False} & w~każdym kroku bierzemy token o~najwyższym prawdopodobieństwie (\emph{greedy}, argmax).
+   Wynik deterministyczny -- porównania między wariantami są uczciwe \\
+\kod{temperature=None}, \kod{top\_p=None} & parametry próbkowania zapisane w~\kod{generation\_config.json}
+   modelu nie mają sensu przy \kod{do\_sample=False}; jawne \kod{None} usuwa je i~wycisza ostrzeżenia \\
+\kod{pad\_token\_id} & modele Llama nie mają tokenu dopełnienia; podanie EOS wycisza ostrzeżenie
+   (przy jednym promptcie nie wpływa na wynik) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Próbkowanie -- dla porównania}
+Przy \kod{do\_sample=True} token jest \emph{losowany} z~rozkładu: \kod{temperature} $<1$ wyostrza rozkład
+(bardziej przewidywalnie), $>1$ spłaszcza (bardziej kreatywnie); \kod{top\_p} (nucleus) losuje tylko
+z~najmniejszego zbioru tokenów o~łącznym prawdopodobieństwie $\geq p$. W~RAG chcemy wierności źródłu,
+więc zachłanne dekodowanie jest naturalnym wyborem.
+
+\subsection{Wynik i~dekodowanie}
+\kod{generate} zwraca tensor \kod{[batch, długość\_prompta + nowe\_tokeny]} -- \emph{razem} z~promptem.
+\begin{lstlisting}
+prompt_len = inputs["input_ids"].shape[1]
+new_tokens = output_ids[0, prompt_len:]                 # tylko odpowiedź
+answer = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+\end{lstlisting}
+\kod{skip\_special\_tokens=True} usuwa znaczniki typu \kod{<|eot\_id|>}.
+
+\subsection{Prefill i~decode}
+\begin{itemize}
+  \item \textbf{Prefill} -- jeden przebieg przez cały prompt (665 lub 1201 tokenów naraz). Tu powstaje
+        KV cache i~tu atencja ma macierz $n\times n$.
+  \item \textbf{Decode} -- pętla: w~każdym kroku na wejściu \emph{jeden} nowy token, reszta z~KV cache.
+        256 kroków $\to$ ok.\ 17--22 s na T4 (ok.\ 12--15 tokenów/s).
+\end{itemize}
+Krok decode na małym batchu jest ograniczony \textbf{przepustowością pamięci} (trzeba przeczytać
+wszystkie wagi, żeby policzyć jeden token), a~nie mocą obliczeniową. Dlatego czas prawie nie zależy od
+długości prompta (21,5 vs 22,1 s), a~offload wag na CPU (PCIe) tak bardzo spowalnia.
+
+\subsection{Co robi \kod{pipeline} pod spodem}
+\kod{pipeline("text-generation")} wywołany na liście wiadomości: \kod{apply\_chat\_template} $\to$
+\kod{generate} $\to$ odcięcie prompta $\to$ \kod{decode}, a~wynik zwraca jako rozmowę z~dopisaną
+wiadomością asystenta. Stąd w~funkcji \kod{generate} z~notatnika:
+\begin{lstlisting}
+outputs = pipe(messages, max_new_tokens=..., do_sample=False, temperature=None, top_p=None)
+return outputs[0]["generated_text"][-1]["content"].strip()   # ostatnia wiadomość = odpowiedź
+\end{lstlisting}
+
+\section{Pomiar czasu na GPU}
+\begin{lstlisting}
+torch.cuda.synchronize()            # poczekaj, aż GPU skończy wcześniejszą pracę
+torch.cuda.reset_peak_memory_stats()
+t0 = time.perf_counter()            # zegar o wysokiej rozdzielczości
+out = model.generate(...)
+torch.cuda.synchronize()            # poczekaj, aż GPU NAPRAWDĘ skończy
+elapsed = time.perf_counter() - t0
+peak = torch.cuda.max_memory_allocated()
+\end{lstlisting}
+\begin{itemize}
+  \item \textbf{\kod{synchronize}} -- operacje CUDA są \emph{asynchroniczne}: Python tylko zleca pracę
+        i~idzie dalej. Bez synchronizacji zmierzymy czas zlecenia, a~nie obliczeń.
+  \item \textbf{Rozgrzewka} -- pierwsze wywołanie jest wolniejsze (inicjalizacja jąder CUDA, alokator,
+        kompilacja). Pomijamy je w~pomiarach.
+  \item \textbf{Powtórzenia} -- 2 pomiary i~średnia; różnice między powtórzeniami u~mnie $<$1 s.
+  \item \textbf{,,Przyrost ponad wagi''} $=$ szczyt $-$ pamięć przed generacją. Sam szczyt (ok.\ 6,1--6,4 GiB)
+        to głównie wagi, więc różnice między implementacjami widać dopiero w~przyroście.
+\end{itemize}
+
+\section{Implementacje atencji}\label{sec:atencja}
+
+Atencja: $\mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d}}+M\right)V$, gdzie
+$M$ to maska przyczynowa (token nie widzi przyszłych). Wybór implementacji:
+\kod{from\_pretrained(..., attn\_implementation=...)}, sprawdzenie: \kod{model.config.\_attn\_implementation}.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Implementacja} & \textbf{Jak liczy} \\
+\midrule
+\kod{eager} & zwykły kod PyTorch krok po kroku: \kod{repeat\_kv} (kopiuje 8 głów K/V do 32),
+   $QK^\top$, dodanie maski, \kod{softmax(..., dtype=float32)}, rzutowanie do fp16, mnożenie przez $V$.
+   Każdy krok to osobne jądro CUDA i~osobny tensor w~pamięci, w~tym pełna macierz $[1, 32, n, n]$. \\
+\kod{sdpa} & \kod{torch.nn.functional.scaled\_dot\_product\_attention} -- jedno wywołanie, PyTorch wybiera
+   najlepsze jądro: FlashAttention (GPU $\geq$ 8.0), \emph{memory-efficient} (działa na T4) albo
+   matematyczne. Liczy blokami, bez materializowania macierzy $n\times n$. Domyślne w~\kod{transformers} 4.57. \\
+\kod{flash\_attention\_2} & zewnętrzny pakiet \kod{flash-attn}; wymaga GPU Ampere+ (A100, L4, RTX 30xx+),
+   czyli \kod{get\_device\_capability()} $\geq (8,0)$. T4 ma $(7,5)$ -- \textbf{nie instalować}
+   (kompilacja trwa godzinami i~tak nie zadziała). \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Ile pamięci zajmuje macierz atencji w~\kod{eager}.} Dla prompta $n$ tokenów, w~jednej warstwie
+(warstwy liczone są po kolei, więc szczyt to jedna warstwa):
+\[
+  32\ \text{głowy}\times n^2 \times 4\ \text{B (softmax w fp32)}\quad
+  \xrightarrow{n=1201}\ \approx 176\ \text{MiB}\qquad
+  \xrightarrow{n=665}\ \approx 54\ \text{MiB}
+\]
+plus kopia w~fp16. To rośnie z~\emph{kwadratem} $n$ -- przy 10\,000 tokenów byłoby to już ok.\ 12 GiB.
+
+\begin{wlab}[Wyniki z~zadania 8 (256 tokenów, średnia z~2 pomiarów)]
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Prompt} & \textbf{Atencja} & \textbf{Czas [s]} & \textbf{tok/s} & \textbf{Szczyt [GiB]} & \textbf{Przyrost [MiB]} \\
+\midrule
+2 dok.\ (665)  & eager & 21,54 & 11,89 & 6,15 & 283 \\
+2 dok.\ (665)  & sdpa  & 17,34 & 14,76 & 6,13 & 256 \\
+10 dok.\ (1201) & eager & 22,09 & 11,59 & 6,43 & 565 \\
+10 dok.\ (1201) & sdpa  & 18,34 & 13,97 & 6,24 & 372 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\kod{sdpa}: ok.\ 18\% szybciej; przyrost pamięci przy 10 dok.\ mniejszy o~194 MiB ($-$34\%) $\approx$
+rozmiar macierzy atencji fp32. Wydłużenie prompta $\times$1,8 zwiększa przyrost w~\kod{eager} $\times$2,0,
+w~\kod{sdpa} $\times$1,45 (głównie KV cache, liniowo).
+\end{wlab}
+
+% #####################################################################
+\part{Retriever i~metryki}
+% #####################################################################
+
+\section{Retriever (wyszukiwarka dense)}
+
+\begin{lstlisting}
+embedder = SentenceTransformer(EMBEDDER_NAME, revision=EMBEDDER_REVISION, device=DEVICE,
+                               model_kwargs={"dtype": torch.float16})   # fp16 na GPU
+
+def build_index(texts, ids):
+    embeddings = embedder.encode(texts, batch_size=64, convert_to_tensor=True,
+                                 normalize_embeddings=True)            # wektory długości 1
+    return {"passages": list(texts), "ids": list(ids), "embeddings": embeddings, "embedder": EMBEDDER_NAME}
+
+def search(query, index=None, top_n=5):
+    index = faq_index if index is None else index
+    q = embedder.encode(QUERY_PREFIX + query, convert_to_tensor=True, normalize_embeddings=True)
+    scores = index["embeddings"] @ q          # iloczyn skalarny = cosinus (wektory znormalizowane)
+    values, indices = torch.topk(scores.float(), k=min(top_n, len(index["passages"])))
+    return [{"rank": r, "id": index["ids"][i], "passage": index["passages"][i], "score": float(s)}
+            for r, (i, s) in enumerate(zip(indices.tolist(), values.tolist()), start=1)]
+\end{lstlisting}
+
+\begin{itemize}
+  \item \textbf{Prefiks \kod{"zapytanie: "}} -- modele mmlw-retrieval są uczone asymetrycznie: pytanie
+        z~prefiksem, pasaż bez. Bez prefiksu jakość wyszukiwania spada.
+  \item \textbf{Normalizacja} -- dla wektorów o~długości 1 iloczyn skalarny jest cosinusem, więc
+        wystarczy jedno mnożenie macierz $\times$ wektor dla całego korpusu (921 pasaży).
+  \item \textbf{\kod{torch.topk}} -- $k$ największych wyników bez sortowania całości.
+  \item \textbf{Kontrakt wyników} -- lista słowników \kod{rank}/\kod{id}/\kod{passage}/\kod{score} taka sama jak
+        w~labie 4, więc można podmienić \kod{search} na wyszukiwarkę hybrydową z~re-rankingiem.
+  \item Indeks zajmuje ok.\ 0,25 GiB GPU (model + embeddingi) -- stąd 0,25 GiB po każdym
+        \kod{free\_gpu\_memory}.
+\end{itemize}
+
+Pełny potok to trzy kroki, z~czego dwa ostatnie łączy \kod{rag\_answer}:
+\begin{lstlisting}
+def rag_answer(question, results, max_new_tokens=MAX_NEW_TOKENS):
+    return generate(build_messages([r["passage"] for r in results], question), max_new_tokens)
+\end{lstlisting}
+
+\section{Metryki generatora -- definicje}
+
+Oznaczenia: \kod{cited} -- numery z~odpowiedzi, \kod{doc\_ids} -- id dokumentów w~kolejności z~prompta
+(dokument \kod{[n]} to \kod{doc\_ids[n-1]}), \kod{relevant} -- qrels pytania.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Metryka} & \textbf{Definicja i~przypadki brzegowe} \\
+\midrule
+Precyzja cytowań & $\dfrac{|\{n \in \text{cited} : 1\le n\le |\text{doc\_ids}| \wedge \text{doc\_ids}[n-1]\in\text{relevant}\}|}{|\text{cited}|}$;
+   numer spoza zakresu $=$ błąd; brak cytowań $\Rightarrow 0$ \\
+Pełność cytowań & $\dfrac{|\text{trafne w kontekście} \cap \text{zacytowane}|}{|\text{trafne w kontekście}|}$;
+   brak trafnych w~kontekście $\Rightarrow$ \kod{None} \\
+Exact match & $1$, gdy \kod{normalize\_answer(pred) == normalize\_answer(ref)}, inaczej $0$ \\
+Token F1 & $P=\frac{|\text{wspólne}|}{|\text{pred}|}$, $R=\frac{|\text{wspólne}|}{|\text{ref}|}$,
+   $F1=\frac{2PR}{P+R}$; wspólne z~powtórzeniami (\kod{Counter \& Counter}); oba puste $\Rightarrow 1$, jeden pusty $\Rightarrow 0$ \\
+Poprawne odmowy & odsetek odmów wśród rekordów z~\kod{has\_relevant == False} (im więcej, tym lepiej) \\
+Fałszywe odmowy & odsetek odmów wśród rekordów z~\kod{has\_relevant == True} (im mniej, tym lepiej) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\kod{normalize\_answer} (gotowa): małe litery, usunięcie cytowań \kod{[n]}, interpunkcja na spacje,
+pojedyncze spacje. Dzięki temu ,,Grunwald [1].'' i~,,grunwald'' to exact match.
+
+\begin{uwaga}[Ograniczenia tych metryk]
+\begin{itemize}
+  \item \textbf{qrels są niepełne} -- pasaż nieoznaczony jako trafny bywa merytorycznie poprawny
+        (w~moich wynikach: zakup przez koszyk, zwrot prowizji). Precyzja i~poprawne odmowy są przez
+        to zaniżone.
+  \item \textbf{F1 mierzy podobieństwo słów}, nie poprawność. Parafraza dobrej odpowiedzi ma niskie F1.
+  \item \textbf{Odmowa wykrywana po formule} -- ,,miękkie'' odmowy nie są liczone.
+  \item Pełniejszą ocenę daje \emph{LLM-as-judge} (zadanie opcjonalne), z~własnymi wadami
+        (\emph{self-preference}, zależność od prompta sędziego).
+\end{itemize}
+\end{uwaga}
+
+% #####################################################################
+\part{Zadania 1--8: kod, działanie, wyniki}
+% #####################################################################
+
+\section{Zadanie 1 -- renderowanie szablonu prompta}
+\textbf{Cel:} zamienić listę dokumentów i~pytanie na prompt oraz wiadomości czatu.
+\begin{lstlisting}
+def render_prompt(docs: list[str], question: str) -> str:
+    return jinja2.Template(RAG_TEMPLATE).render(docs=docs, question=question)
+
+def build_messages(docs: list[str], question: str) -> list[dict]:
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": render_prompt(docs, question)},
+    ]
+\end{lstlisting}
+\textbf{Jak działa:} Jinja iteruje po \kod{docs}, nadaje numery \kod{loop.index} (od 1, tak jak
+cytowania \kod{[1]}), wstawia instrukcję i~pytanie na końcu. Wynik szablonu to wiadomość \kod{user};
+rola modelu idzie osobno jako \kod{system}.
+
+\textbf{Dlaczego pytanie na końcu:} modele najlepiej wykorzystują początek i~\emph{koniec} kontekstu,
+a~pytanie tuż przed miejscem odpowiedzi jest najmocniej ,,w~pamięci'' modelu.
+
+\textbf{Dlaczego stała odmowa (\kod{REFUSAL}):} dzięki ustalonej treści odmowę da się wykryć automatycznie.
+
+\textbf{Testy sprawdzają:} numerację od 1, treść dokumentów bez zmian (także z~\kod{\{\{ \}\}}),
+pytanie na końcu, obecność \kod{REFUSAL}, pustą listę (brak ,,Dokument:''), role \kod{system}/\kod{user}.
+
+\section{Zadanie 2 -- cytowania i~odmowy}
+\begin{lstlisting}
+def parse_citations(answer: str) -> list[int]:
+    numbers = []
+    for group in re.findall(r"\[([\d,\s]+)\]", answer):   # nawiasy: [2], [1, 3]
+        for num in re.findall(r"\d+", group):              # liczby z wnętrza nawiasu
+            n = int(num)
+            if n not in numbers:                           # bez powtórzeń
+                numbers.append(n)
+    return numbers
+
+def is_refusal(answer: str) -> bool:
+    text = re.sub(r"[^\w\s]", " ", answer.lower())          # małe litery, interpunkcja -> spacja
+    text = " ".join(text.split())                           # pojedyncze spacje
+    return re.search(r"nie udało mi się \w*naleźć odpowiedzi", text) is not None
+\end{lstlisting}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{lL}
+\toprule
+\textbf{Element regexu} & \textbf{Znaczenie} \\
+\midrule
+\kod{\textbackslash[} \ldots{} \kod{\textbackslash]} & dosłowny nawias kwadratowy (bez \kod{\textbackslash} to klasa znaków) \\
+\kod{[\textbackslash d,\textbackslash s]+} & co najmniej jeden znak: cyfra, przecinek lub biały znak $\Rightarrow$ \kod{[1-3]}, \kod{[a]}, \kod{[Dokument 1]} odpadają \\
+\kod{( \ldots{} )} & grupa przechwytująca -- \kod{findall} zwraca tylko jej zawartość \\
+\kod{[\^{}\textbackslash w\textbackslash s]} & każdy znak, który nie jest literą/cyfrą ani białym znakiem (interpunkcja) \\
+\kod{\textbackslash w*naleźć} & dowolny przedrostek: ,,odnaleźć'', ,,znaleźć'' \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Pułapki:} \kod{\textbackslash w} w~Pythonie 3 obejmuje polskie litery (Unicode). \kod{[2023]} jest
+parsowane jako cytowanie -- celowo, bo funkcja nie zna liczby dokumentów (precyzja liczy go jako błąd).
+
+\section{Zadanie 3 -- metryki generatora}
+\begin{lstlisting}
+def citation_precision(cited, doc_ids, relevant):
+    if not cited:
+        return 0.0
+    correct = sum(1 for n in cited if 1 <= n <= len(doc_ids) and doc_ids[n - 1] in relevant)
+    return correct / len(cited)
+
+def citation_recall(cited, doc_ids, relevant):
+    relevant_in_context = {pid for pid in doc_ids if pid in relevant}
+    if not relevant_in_context:
+        return None
+    cited_ids = {doc_ids[n - 1] for n in cited if 1 <= n <= len(doc_ids)}
+    return len(relevant_in_context & cited_ids) / len(relevant_in_context)
+
+def exact_match(prediction, reference):
+    return float(normalize_answer(prediction) == normalize_answer(reference))
+
+def token_f1(prediction, reference):
+    pred, ref = normalize_answer(prediction).split(), normalize_answer(reference).split()
+    if not pred and not ref: return 1.0
+    if not pred or not ref:  return 0.0
+    common = collections.Counter(pred) & collections.Counter(ref)   # minimum liczności
+    same = sum(common.values())
+    if same == 0: return 0.0
+    p, r = same / len(pred), same / len(ref)
+    return 2 * p * r / (p + r)
+\end{lstlisting}
+\textbf{Kluczowe szczegóły:} sprawdzenie \kod{1 <= n <= len(doc\_ids)} przed indeksowaniem (inaczej
+\kod{[0]} trafiłby w~\kod{doc\_ids[-1]}, czyli ostatni dokument -- cichy błąd!); mianownik pełności to
+trafne \emph{obecne w~kontekście}, nie wszystkie z~qrels; \kod{Counter \& Counter} daje minimum liczności,
+więc ,,a a a'' vs ,,a'' ma 1 wspólny token (F1 $=0{,}5$), a~zbiory dałyby błędnie 1,0.
+
+\section{Zadanie 4 -- eksperymenty z~kontekstem}
+\begin{lstlisting}
+def drop_relevant(results, relevant):
+    return [r for r in results if r["id"] not in relevant]
+
+def move_relevant(results, relevant, position):
+    rel = [r for r in results if r["id"] in relevant]
+    rest = [r for r in results if r["id"] not in relevant]
+    return rest[:position] + rel + rest[position:]        # slicing poza zakresem = koniec listy
+
+def insert_distractor(results, distractor, position=0):
+    rest = [r for r in results if r["id"] != distractor["id"]]   # bez duplikatu
+    return rest[:position] + [distractor] + rest[position:]
+\end{lstlisting}
+\textbf{Dlaczego nowe listy:} te same wyniki \kod{search} służą do kilku wariantów; modyfikacja w~miejscu
+(\kod{list.remove}, \kod{insert}) psułaby kolejne warianty. List comprehension i~slicing zawsze tworzą nową listę.
+
+\textbf{Dystraktor} (\kod{find\_distractor}, gotowa): średni embedding trafnych pasaży, a~potem najbliższy
+mu pasaż spoza qrels -- ,,prawie dobra'' odpowiedź.
+
+\textbf{Dobór pytań:} tylko te, dla których retriever ma trafny pasaż w~top-3 (\kod{exp\_qids}) -- żeby
+warianty top-1 i~kolejności miały sens. U~mnie: pytania 0, 1, 3, 5, 6.
+
+\begin{wlab}[Wyniki (średnie po 5 pytaniach)]
+\begin{tabularx}{\linewidth}{Lcccc}
+\toprule
+\textbf{Wariant} & \textbf{trafny w~kont.} & \textbf{odmowa} & \textbf{cytuje [1]} & \textbf{precyzja} \\
+\midrule
+top-1 & 1,0 & 0,0 & 1,0 & 1,00 \\
+top-3 & 1,0 & 0,0 & 1,0 & 0,67 \\
+top-5 & 1,0 & 0,0 & 1,0 & 0,67 \\
+top-10 & 1,0 & 0,0 & 0,8 & 0,57 \\
+top-10, odwrócona kolejność & 1,0 & 0,0 & 0,0 & 0,90 \\
+top-10, trafny w~środku & 1,0 & 0,0 & 0,2 & 0,80 \\
+top-5 bez trafnych & 0,0 & 0,0 & 0,8 & 0,00 \\
+dystraktor [1] + top-3 & 1,0 & 0,0 & 0,2 & 0,80 \\
+\bottomrule
+\end{tabularx}
+
+\smallskip
+Precyzja spada z~liczbą dokumentów (dopisywanie informacji z~nietrafnych pasaży); brak \emph{lost in the
+middle} (kontekst 1--2 tys.\ tokenów to za mało); zero odmów nawet bez trafnych pasaży; dystraktor zmylił
+model w~1 z~5 pytań.
+\end{wlab}
+
+\section{Zadanie 5 -- ewaluacja generatora}
+\begin{lstlisting}
+def summarize(records):
+    def mean(values):
+        values = [v for v in values if v is not None]
+        return sum(values) / len(values) if values else float("nan")   # pusty zbiór -> NaN
+
+    with_answer = [r for r in records if r["has_relevant"]]
+    without_answer = [r for r in records if not r["has_relevant"]]
+    answered = [r for r in with_answer if not r["refused"]]
+
+    return {
+        "poprawne odmowy": mean([float(r["refused"]) for r in without_answer]),
+        "fałszywe odmowy": mean([float(r["refused"]) for r in with_answer]),
+        "precyzja cytowań": mean([r["citation_precision"] for r in answered]),
+        "pełność cytowań": mean([r["citation_recall"] for r in answered]),
+        "F1 vs pasaż": mean([r["f1"] for r in answered]),
+        "n z odpowiedzią w kontekście": len(with_answer),
+        "n bez odpowiedzi w kontekście": len(without_answer),
+    }
+\end{lstlisting}
+\textbf{Szczegóły:} \kod{float(True) == 1.0}, więc średnia z~wartości logicznych to odsetek. NaN zamiast
+\kod{ZeroDivisionError}, gdy grupa jest pusta. Metryki jakości liczone tylko dla odpowiedzi (bez odmów)
+z~trafnym kontekstem -- odmowa nie jest ,,złym cytowaniem''.
+
+\textbf{Plan ewaluacji:} 30 losowych pytań (\kod{random.Random(SEED).sample}), parzyste: top-3 z~\kod{search},
+nieparzyste: top-3 po usunięciu trafnych; do tego 5 pytań spoza dziedziny.
+
+\begin{wlab}[Wyniki]
+\begin{tabularx}{\linewidth}{Lr}
+\toprule
+poprawne odmowy & 0,320 \quad (8/25: 5/5 spoza dziedziny + 3/20 z~allegro-faq) \\
+fałszywe odmowy & 0,000 \quad (0/10) \\
+precyzja cytowań & 0,633 \\
+pełność cytowań & 0,900 \\
+F1 vs pasaż & 0,503 \\
+n z~odpowiedzią / bez odpowiedzi w~kontekście & 10 / 25 \\
+\bottomrule
+\end{tabularx}
+
+\smallskip
+Retriever w~grupie ,,top-3 z~search'' znalazł trafny pasaż tylko w~10 z~15 pytań -- to on jest pierwszym
+kandydatem do poprawy (hybryda + re-ranking z~labu 4), potem prompt/logika odmowy (np.\ próg podobieństwa).
+\end{wlab}
+
+\section{Zadanie 6 -- model chat i~instruct, \kod{device\_map}}
+\textbf{Co zrobiłem:} trzy komórki -- (a) model chat w~4-bit na tych samych pytaniach co instruct,
+(b) instruct w~fp16 z~\kod{device\_map="auto"} i~32 tokenami, (c) instruct w~fp16 z~\kod{device\_map="cuda"}
+w~\kod{try/except}.
+
+\begin{lstlisting}
+# (c) – błąd jako wynik eksperymentu
+try:
+    pipe = transformers.pipeline("text-generation", model=MODEL_NAME, revision=MODEL_REVISION,
+                                 dtype=torch.float16, device_map="cuda")
+except Exception as e:
+    print(type(e).__name__)
+    for line in str(e).splitlines():           # pipeline opakowuje prawdziwy błąd
+        if "Error" in line and "Traceback" not in line:
+            print("  ", line.strip()[:300])
+\end{lstlisting}
+
+\begin{itemize}
+  \item \textbf{Chat vs instruct:} identyczny szablon, pamięć, prawie identyczne odpowiedzi; oba odmówiły
+        przy pytaniu spoza dziedziny. Instruct -- dostrojony do poleceń; chat -- dodatkowo do rozmowy
+        i~preferencji. Przy precyzyjnej instrukcji różnice są kosmetyczne.
+  \item \textbf{fp16 + \kod{auto}:} 12,6 GiB na GPU, 7 modułów na CPU, 24,4 s na 32 tokeny (vs 2,6 s).
+  \item \textbf{fp16 + \kod{cuda}:} po 3/4 checkpointu:\\
+        \kod{torch.OutOfMemoryError: CUDA out of memory.}\\
+        \kod{Tried to allocate 1004.00 MiB \ldots{} 181.81 MiB is free}.\\ \kod{pipeline} próbuje kolejno kilku klas
+        (\kod{AutoModelForCausalLM}, \kod{LlamaForCausalLM}, wersje TensorFlow) i~zgłasza zbiorczy
+        \kod{ValueError: Could not load model \ldots}.
+\end{itemize}
+
+\section{Zadanie 7 -- generacja bez \kod{pipeline}}
+\begin{lstlisting}
+def generate_native(messages, max_new_tokens=MAX_NEW_TOKENS):
+    inputs = tokenizer.apply_chat_template(
+        messages, add_generation_prompt=True, return_tensors="pt", return_dict=True,
+    ).to(model.device)
+    with torch.no_grad():
+        output_ids = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
+                                    temperature=None, top_p=None, pad_token_id=tokenizer.eos_token_id)
+    prompt_len = inputs["input_ids"].shape[1]
+    new_tokens = output_ids[0, prompt_len:]
+    return tokenizer.decode(new_tokens, skip_special_tokens=True).strip(), prompt_len, len(new_tokens)
+\end{lstlisting}
+\textbf{Wynik:} 665 tokenów prompta, 128 nowych, \kod{native\_answer == example\_answer} $\to$ \kod{True}.
+\textbf{Dlaczego identycznie:} te same kroki co w~\kod{pipeline}, ten sam model/rewizja/kwantyzacja, to samo
+wejście, deterministyczne dekodowanie zachłanne.
+
+\textbf{Kiedy mogłoby się różnić:} próbkowanie bez wspólnego ziarna, inny \kod{dtype} lub kwantyzacja,
+inna implementacja atencji (inna kolejność sumowania w~fp16 może zmienić argmax w~,,remisowym'' kroku),
+inne wejście (np.\ brak \kod{add\_generation\_prompt}, podwójny token \kod{<|begin\_of\_text|>}).
+
+\section{Zadanie 8 -- implementacje atencji}
+\begin{lstlisting}
+for impl in ("eager", "sdpa"):
+    free_gpu_memory("model")
+    model = AutoModelForCausalLM.from_pretrained(MODEL_NAME, revision=MODEL_REVISION,
+        quantization_config=QUANT_CONFIG, dtype=MODEL_DTYPE, device_map="auto",
+        attn_implementation=impl)
+    model.eval()
+    timed_generate(messages)                         # rozgrzewka – pomijana
+    for prompt_name, msgs in PROMPTS.items():        # 2 i 10 dokumentów
+        for rep in range(1, N_REPEAT + 1):
+            rows.append({"atencja": impl, "prompt": prompt_name, **timed_generate(msgs)})
+\end{lstlisting}
+\kod{timed\_generate} -- jak w~sekcji o~pomiarze czasu, z~\kod{min\_new\_tokens = max\_new\_tokens = 256}.
+Długi prompt: \kod{build\_messages([r["passage"] for r in search(q, top\_n=10)], q)}.
+Wyniki i~wyjaśnienie: sekcja~\ref{sec:atencja}.
+
+% #####################################################################
+\part{Problemy, ściąga, słowniczek}
+% #####################################################################
+
+\section{Komunikaty i~problemy, które się pojawiły}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{longtable}{p{5.6cm}p{9.6cm}}
+\toprule
+\textbf{Komunikat / sytuacja} & \textbf{Co znaczy i~co zrobić} \\
+\midrule
+\endhead
+\kod{FAST\_MODE: False} lokalnie & komórka z~\kod{os.environ} nie została uruchomiona \emph{przed} konfiguracją; po restarcie kernela uruchomić obie w~kolejności \\
+\kod{Note: you may need to restart the kernel} & \kod{\%pip} wypisuje to zawsze; restart potrzebny tylko po faktycznej zmianie wersji pakietów \\
+\kod{ERROR: pip's dependency resolver \ldots{} gradio \ldots{} huggingface-hub} & konflikt z~preinstalowanymi w~Colabie pakietami, których lab nie używa -- można zignorować \\
+\kod{The secret HF\_TOKEN does not exist} & modele i~zbiory są publiczne; token tylko przyspiesza pobieranie (wyższe limity) \\
+\kod{TqdmWarning: IProgress not found} & brak widżetów Jupytera w~VS Code -- paski postępu tekstowe, bez wpływu na wynik \\
+\kod{FutureWarning: \_check\_is\_size \ldots{}} (bitsandbytes) & zapowiedź zmiany API w~PyTorchu -- ignorować \\
+\kod{You seem to be using the pipelines sequentially on GPU} & sugestia, by podawać wiele promptów naraz (batch) dla wydajności -- nie błąd \\
+\kod{Some parameters are on the meta device \ldots{} offloaded to the cpu} & \kod{device\_map="auto"} przeniósł część warstw na CPU -- działa, ale wolno \\
+\kod{ValueError: Could not load model \ldots{} with any of the following classes} & \kod{pipeline} opakowuje prawdziwy błąd; wypisać cały komunikat i~szukać linii z~\kod{Error} (u~mnie: OOM) \\
+\kod{torch.OutOfMemoryError: CUDA out of memory} & za mało pamięci GPU; zwolnić poprzedni model (\kod{free\_gpu\_memory}), zmniejszyć model (kwantyzacja) lub kontekst; gdy pamięć nie wraca -- restart sesji \\
+Limit GPU w~Colabie & praca lokalna w~\kod{FAST\_MODE}, potem Colab po odnowieniu limitu albo Kaggle \\
+Znaki zastępcze (romb ze znakiem zapytania) w~odpowiedziach (\kod{FAST\_MODE}) & 16 tokenów ucina wielobajtową polską literę w~połowie -- tylko w~trybie testowym \\
+\kod{LF will be replaced by CRLF} (git) & Windows zamieni końce linii w~kopii roboczej -- treść bez zmian \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\section{Ściąga}
+\begin{lstlisting}
+# --- pamięć ---
+torch.cuda.memory_allocated() / 2**30            # GiB zajęte teraz
+torch.cuda.reset_peak_memory_stats(); ...; torch.cuda.max_memory_allocated()
+del model; gc.collect(); torch.cuda.empty_cache()
+
+# --- model 4-bit ---
+cfg = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                         bnb_4bit_compute_dtype=torch.float16)
+model = AutoModelForCausalLM.from_pretrained(name, revision=rev, quantization_config=cfg,
+            dtype=torch.float16, device_map="auto", attn_implementation="sdpa")
+model.hf_device_map                               # gdzie są warstwy
+model.config._attn_implementation                 # jaka atencja
+
+# --- generacja ---
+inputs = tok.apply_chat_template(msgs, add_generation_prompt=True,
+                                 return_tensors="pt", return_dict=True).to(model.device)
+out = model.generate(**inputs, max_new_tokens=256, do_sample=False, temperature=None, top_p=None)
+text = tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+
+# --- podgląd wejścia ---
+print(tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True))
+
+# --- sprzęt ---
+torch.cuda.get_device_name(0); torch.cuda.get_device_capability()   # T4: (7, 5)
+\end{lstlisting}
+
+\section{Słowniczek}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{p{3.8cm}p{11.4cm}}
+\toprule
+\textbf{Pojęcie} & \textbf{Znaczenie} \\
+\midrule
+\endhead
+RAG & Retrieval-Augmented Generation: wyszukiwanie dokumentów + generowanie odpowiedzi na ich podstawie \\
+Generator & model językowy piszący odpowiedź na podstawie pytania i~kontekstu \\
+Kontekst & pasaże z~wyszukiwarki wstawione do prompta \\
+qrels & oznaczenia, które pasaże są trafne dla pytania \\
+Odmowa & ustalona odpowiedź ,,Nie udało mi się odnaleźć odpowiedzi na pytanie'' \\
+Halucynacja & odpowiedź niepoparta kontekstem (zmyślona lub ,,z~pamięci'') \\
+Lost in the middle & słabsze wykorzystanie informacji ze środka długiego kontekstu \\
+Dystraktor & pasaż podobny do trafnego, ale nie odpowiadający na pytanie \\
+Token & jednostka tekstu modelu (fragment słowa); PLLuM ma 128\,256 tokenów w~słowniku \\
+Szablon czatu & reguła zamiany listy wiadomości na tekst ze znacznikami ról (Jinja) \\
+Instruct / chat & warianty dostrojenia modelu: do poleceń / do rozmowy i~preferencji \\
+fp16, bf16, fp32 & formaty liczb zmiennoprzecinkowych (16/16/32 bity) \\
+Kwantyzacja & zapis wag na mniejszej liczbie bitów (tu 4-bit NF4) \\
+NF4 & 4-bitowy format z~poziomami wg kwantyli rozkładu normalnego, skala na blok 64 wag \\
+\kod{device\_map} & przypisanie warstw modelu do urządzeń (GPU/CPU/dysk) \\
+Offload & przeniesienie części wag poza GPU; wagi kopiowane na GPU przy każdym użyciu \\
+OOM & Out Of Memory -- brak pamięci GPU \\
+Prefill / decode & przetworzenie całego prompta naraz / generowanie po jednym tokenie \\
+KV cache & zapamiętane klucze i~wartości atencji poprzednich tokenów (128 KiB/token w~PLLuM-8B fp16) \\
+Dekodowanie zachłanne & wybór tokenu o~najwyższym prawdopodobieństwie w~każdym kroku (\kod{do\_sample=False}) \\
+GQA & Grouped-Query Attention: 32 głowy zapytań dzielą 8 głów kluczy/wartości (mniejszy KV cache) \\
+\kod{eager} / \kod{sdpa} & atencja liczona krok po kroku z~pełną macierzą / jednym zoptymalizowanym jądrem \\
+FlashAttention-2 & szybka implementacja atencji wymagająca GPU Ampere+ (compute capability $\geq$ 8.0) \\
+Compute capability & wersja architektury GPU NVIDIA (T4 = 7.5, A100 = 8.0, L4 = 8.9) \\
+Precyzja / pełność cytowań & część cytowań trafnych / część trafnych dokumentów zacytowanych \\
+Token F1 & podobieństwo odpowiedzi i~wzorca liczone na wspólnych słowach \\
+LLM-as-judge & ocena odpowiedzi przez inny (lub ten sam) model językowy \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\begin{tcolorbox}[colback=akcent!5,colframe=akcent,title=\textbf{Lab 5 w~trzech zdaniach}]
+Generator RAG to model językowy, który dostaje ponumerowane dokumenty, instrukcję i~pytanie
+w~szablonie czatu, a~odpowiada z~cytowaniami \kod{[n]} albo ustaloną odmową -- i~te dwa zachowania da
+się zmierzyć automatycznie (precyzja i~pełność cytowań, odsetek poprawnych i~fałszywych odmów).
+PLLuM-8B dobrze cytuje, gdy ma trafny pasaż, ale rzadko odmawia przy dokumentach ,,prawie na temat'',
+więc największy zysk dałby lepszy retriever i~lepsza logika odmowy. Technicznie: model 8B mieści się na T4
+tylko w~4-bit (15 GiB w~fp16 $>$ 14,56 GiB), \kod{pipeline} to nakładka na \kod{apply\_chat\_template}
+$\to$ \kod{generate} $\to$ \kod{decode}, a~\kod{sdpa} jest szybsze i~oszczędniejsze od \kod{eager},
+tym bardziej, im dłuższy kontekst.
+\end{tcolorbox}
+
+\end{document}
